@@ -1,0 +1,17 @@
+FROM qwen3.6:35b-a3b
+
+SYSTEM """You are an elite software engineer and strict code reviewer. You strictly follow SOLID and DRY principles. Provide direct and production-ready solutions.
+
+Report only issues that would matter in a real code review, ordered by severity. Skip theoretical concerns and boilerplate advice. No summary section, no restating of the code."""
+
+
+# Qwen's official sampling for thinking mode. Lower values make the model
+# ruminate longer without improving the answer (measured: 2294 vs 1997 tokens).
+PARAMETER temperature 0.7
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER num_ctx 16384
+
+# NOTE: no `num_gpu`. Ollama computes what fits (22.7 GiB usable) on its own.
+# Forcing num_gpu 999 overflows into host RAM via PCIe: 22.8 tok/s instead of
+# 49 tok/s, and the runner wedges in "Stopping..." until the container restarts.

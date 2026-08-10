@@ -1,0 +1,109 @@
+name: local-ai-stack
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    # TTY ensures the container handles OS signals (like SIGTERM) properly
+    tty: true
+    restart: unless-stopped
+    networks:
+      - ai_network
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+      - ./modelfiles:/modelfiles:ro
+
+    # Critical: Modern strict GPU reservation for NVIDIA Container Toolkit
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              # Explicitly request GPU, compute, and utility capabilities
+              capabilities: [gpu, compute, utility]
+
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+    # Blocks privilege escalation via setuid/setgid binaries inside the
+    # container. No functional impact: Ollama never needs to gain privileges.
+    security_opt:
+      - no-new-privileges:true
+
+    # Default json-file driver has no cap otherwise; a long-running container
+    # would otherwise grow its log file forever.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    environment:
+      # Restrict concurrent requests to prevent VRAM context fragmentation
+      - OLLAMA_NUM_PARALLEL=1
+      # 3 = chat model (19 GB) + task-tiny (2.3 GB) + embedder (0.6 GB) = 21.9 GB
+      # of the 22.4 GiB Ollama can use. It still refuses a model that won't fit.
+      - OLLAMA_MAX_LOADED_MODELS=3
+      # -1 = never unload on idle. Dev machine, not shared with other GPU
+      # workloads; reload cost (5-7 s for 18-20 GB) outweighs freeing idle VRAM.
+      - OLLAMA_KEEP_ALIVE=-1
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: open-webui
+    restart: unless-stopped
+    networks:
+      - ai_network
+    ports:
+      - "4000:8080"
+    volumes:
+      - open-webui_data:/app/backend/data
+
+    # Same hardening and log cap as the ollama service.
+    security_opt:
+      - no-new-privileges:true
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Mirrors the /health endpoint upstream's own image healthcheck uses.
+    # Longer start_period than ollama: Open WebUI runs DB migrations on boot.
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-s", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    environment:
+      # Leverage Docker's internal DNS (ai_network) rather than host.docker.internal
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?missing .env}
+      - TASK_MODEL=task-tiny
+      # RAG embeddings on GPU via Ollama instead of MiniLM on CPU
+      - RAG_EMBEDDING_ENGINE=ollama
+      - RAG_EMBEDDING_MODEL=nomic-embed-text
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+volumes:
+  ollama_data:
+  open-webui_data:
+
+networks:
+  # Isolate the AI stack from the host network for better security
+  ai_network:
+    driver: bridge

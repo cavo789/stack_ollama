@@ -1,0 +1,76 @@
+{
+  "name": "local-ai-stack",
+  // A plain Debian base is enough: this project is Bash + YAML + Modelfiles.
+  // The Docker CLI comes from the docker-outside-of-docker feature below.
+  "image": "mcr.microsoft.com/devcontainers/base:debian",
+  // CRITICAL — do not simplify these two lines.
+  // `docker compose` run from inside this container drives the HOST daemon, and
+  // that daemon resolves compose.yaml's relative bind mount (./modelfiles)
+  // against the HOST filesystem. Mounting the workspace at its host path keeps
+  // ./modelfiles pointing at the same real directory from both sides. With the
+  // default /workspaces/<name> target, Docker would silently create an empty
+  // directory on the host and `ollama create` would fail on a missing file.
+  "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "features": {
+    // Talks to the host daemon through its socket. Required by start.sh.
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+      "version": "latest",
+      "moby": false
+    }
+  },
+  "mounts": [
+    // Act as you, without being able to write back to your credentials.
+    "source=${localEnv:HOME}/.gitconfig,target=/home/vscode/.gitconfig,type=bind,readonly",
+    "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,readonly",
+    // Shell history survives rebuilds. A named volume always mounts as a
+    // DIRECTORY, never as a file, hence the HISTFILE pointing inside it.
+    "source=${localWorkspaceFolderBasename}-bashhistory,target=/home/vscode/.bash_history,type=volume"
+  ],
+  "containerEnv": {
+    "TZ": "Europe/Brussels",
+    "HISTFILE": "/home/vscode/.bash_history/.bash_history",
+    // Reach the running Ollama from inside this container (curl, scripts, ...).
+    "OLLAMA_HOST": "http://host.docker.internal:11434"
+  },
+  "runArgs": [
+    "--add-host=host.docker.internal:host-gateway"
+  ],
+  // Once per create: the only tool this project really needs beyond Docker.
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck jq curl && echo 'source ${containerWorkspaceFolder}/.devcontainer/scripts/interactive.sh' >> /home/vscode/.bashrc",
+  // A freshly created named volume is root:root. Reclaim it, then make sure the
+  // history file exists before the shell starts appending to it.
+  "postStartCommand": "sudo chown -R vscode:vscode /home/vscode/.bash_history && touch /home/vscode/.bash_history/.bash_history",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "timonwong.shellcheck",
+        "foxundermoon.shell-format",
+        "ms-azuretools.vscode-docker",
+        "redhat.vscode-yaml",
+        "mikestead.dotenv"
+      ],
+      "settings": {
+        // Modelfiles use Dockerfile syntax: FROM, PARAMETER, SYSTEM.
+        "files.associations": {
+          "*.Modelfile": "dockerfile"
+        },
+        "editor.formatOnSave": true,
+        "[shellscript]": {
+          "editor.defaultFormatter": "foxundermoon.shell-format"
+        },
+        "[yaml]": {
+          "editor.defaultFormatter": "redhat.vscode-yaml"
+        },
+        "files.autoSave": "onFocusChange",
+        "files.eol": "\n",
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "window.title": "${dirty}${rootName} ${separator} [DevContainer]",
+        "workbench.colorTheme": "Visual Studio Light",
+        "workbench.startupEditor": "terminal"
+      }
+    }
+  },
+  "remoteUser": "vscode"
+}

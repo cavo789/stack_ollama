@@ -1,0 +1,314 @@
+#!/bin/bash
+# .devcontainer/scripts/interactive.sh
+#
+# Purpose: Dynamic interactive shell for the local-ai-stack devcontainer.
+# This script uses annotations to build a real-time cheatsheet.
+
+# Set by devcontainer.json; the fallback keeps the script usable if sourced by hand.
+OLLAMA_HOST="${OLLAMA_HOST:-http://host.docker.internal:11434}"
+# Open WebUI's port is published on the HOST, not this container. "localhost"
+# here would mean the devcontainer itself, which has nothing on :4000.
+WEBUI_HOST="${WEBUI_HOST:-http://host.docker.internal:4000}"
+
+# --- INTERNAL HELPERS (no @cmd annotation: hidden from the cheatsheet) ---
+
+function _require_ollama() {
+    local state
+    state=$(docker inspect -f '{{.State.Running}}' ollama 2>/dev/null) || true
+
+    if [[ "${state}" != "true" ]]; then
+        printf "❌ Container 'ollama' is not running.\n" >&2
+        printf "   Start the stack with: ./start.sh\n" >&2
+        return 1
+    fi
+}
+
+function _require_webui() {
+    local state
+    state=$(docker inspect -f '{{.State.Running}}' open-webui 2>/dev/null) || true
+
+    if [[ "${state}" != "true" ]]; then
+        printf "❌ Container 'open-webui' is not running.\n" >&2
+        printf "   Start the stack with: ./start.sh\n" >&2
+        return 1
+    fi
+}
+
+# --- COMMAND DEFINITIONS ---
+
+# @cat Ollama
+# @cmd list_tags
+# @desc List every model the running Ollama instance knows about
+function list_tags() {
+    local response
+
+    if ! response=$(curl -sS --max-time 10 "${OLLAMA_HOST}/api/tags" 2>&1); then
+        printf "❌ Cannot reach Ollama at %s\n" "${OLLAMA_HOST}" >&2
+        printf "   %s\n" "${response}" >&2
+        printf "   Is the stack up? Start it with: ./start.sh\n" >&2
+        return 1
+    fi
+
+    if ! command -v jq >/dev/null 2>&1; then
+        printf "%s\n" "${response}"
+        printf "\n💡 Install jq for a readable table: sudo apt-get install -y jq\n"
+        return 0
+    fi
+
+    printf "%s\n" "${response}" | jq -r '
+        .models
+        | sort_by(.name)
+        | .[]
+        | "\(.name)|\(.size / 1073741824 * 10 | round / 10) GB|\(.modified_at[0:10])"
+    ' | awk -F'|' '{ printf "  \033[1;32m%-26s\033[0m %9s   %s\n", $1, $2, $3 }'
+}
+
+# @cat Ollama
+# @cmd list_loaded
+# @desc Show models currently in memory and their real CPU/GPU split
+function list_loaded() {
+    _require_ollama || return 1
+
+    # No `-it` here: this runs fine without a TTY, and forcing one breaks
+    # the function as soon as it is called from a script or a pipe.
+    docker exec ollama ollama ps
+}
+
+# @cat Ollama
+# @cmd vram
+# @desc Show GPU memory usage and load on the card
+function vram() {
+    _require_ollama || return 1
+
+    local csv used total util
+
+    if ! csv=$(docker exec ollama nvidia-smi \
+        --query-gpu=memory.used,memory.total,utilization.gpu \
+        --format=csv,noheader,nounits 2>&1); then
+        printf "❌ nvidia-smi failed inside the ollama container\n" >&2
+        printf "   %s\n" "${csv}" >&2
+        return 1
+    fi
+
+    IFS=', ' read -r used total util <<<"${csv}"
+
+    if [[ -z "${total}" ]] || [[ "${total}" -le 0 ]]; then
+        printf "❌ Could not parse nvidia-smi output: %s\n" "${csv}" >&2
+        return 1
+    fi
+
+    printf "  🎛️  VRAM %s / %s MiB (%s%%)   GPU load %s%%\n" \
+        "${used}" "${total}" "$((used * 100 / total))" "${util}"
+}
+
+# @cat Ollama
+# @cmd watch_loaded
+# @desc Live view of models in memory and VRAM split, refreshes every 1s (Ctrl+C to exit)
+function watch_loaded() {
+    _require_ollama || return 1
+
+    # `watch` re-renders the screen every tick; without a real terminal there's
+    # nothing to redraw and the loop just spams output.
+    if [[ ! -t 0 ]]; then
+        printf "❌ 'watch_loaded' needs an interactive terminal.\n" >&2
+        return 1
+    fi
+
+    if ! command -v watch >/dev/null 2>&1; then
+        printf "❌ 'watch' is not installed.\n" >&2
+        printf "   Install it with: sudo apt-get install -y procps\n" >&2
+        return 1
+    fi
+
+    # No `-it` on docker exec: `ollama ps` is a one-shot non-interactive command
+    # (same reasoning as list_loaded), watch handles the refresh loop itself.
+    watch -n 1 docker exec ollama ollama ps
+}
+
+# @cat Ollama
+# @cmd logs
+# @desc Show the last API calls Ollama received (default 20, e.g. logs 50)
+function logs() {
+    local count="${1:-20}"
+
+    _require_ollama || return 1
+
+    # Strip the ANSI colours GIN writes, otherwise the output is unreadable
+    # once piped. A silent stack here means the request never reached Ollama.
+    docker logs --tail 300 ollama 2>&1 |
+        grep -E '\[GIN\]' |
+        sed 's/\x1b\[[0-9;]*m//g' |
+        tail -n "${count}"
+}
+
+# @cat Ollama
+# @cmd chat
+# @desc Open an interactive chat session (chat - chat code-quality - chat <model>)
+function chat() {
+    local model="${1:-code-fast}"
+
+    _require_ollama || return 1
+
+    # Friendly aliases for the two tiers documented in README.md
+    case "${model}" in
+        fast) model="code-fast" ;;
+        quality) model="code-quality" ;;
+    esac
+
+    # Unlike the other helpers, this one genuinely needs a terminal: `-it` below
+    # is the point of the command, not an oversight.
+    if [[ ! -t 0 ]]; then
+        printf "❌ 'chat' needs an interactive terminal.\n" >&2
+        return 1
+    fi
+
+    local available
+    available=$(docker exec ollama ollama list 2>/dev/null | awk 'NR > 1 { print $1 }')
+
+    # `ollama run` PULLS an unknown name straight from the registry, so a single
+    # typo can mean gigabytes downloaded. Resolve the name locally first.
+    local found=""
+    local name
+    while read -r name; do
+        if [[ "${name}" == "${model}" ]] || [[ "${name}" == "${model}:latest" ]]; then
+            found="${name}"
+            break
+        fi
+    done <<<"${available}"
+
+    if [[ -z "${found}" ]]; then
+        printf "❌ Model '%s' is not installed.\n" "${model}" >&2
+        printf "   Available models:\n" >&2
+        printf "%s\n" "${available}" | sed 's/^/     /' >&2
+        return 1
+    fi
+
+    printf "💬 Chatting with \033[1;32m%s\033[0m — type \033[4m/bye\033[0m to leave.\n" "${found}"
+    printf "   First message may take ~6 s while the weights load.\n\n"
+
+    docker exec -it ollama ollama run "${found}"
+}
+
+# @cat WebUI
+# @cmd webui_logs
+# @desc Show the last Open WebUI log lines (default 20, e.g. webui_logs 50)
+function webui_logs() {
+    local count="${1:-20}"
+
+    _require_webui || return 1
+
+    local raw
+    # Strip ANSI colours like the Ollama `logs` function does, for the same reason.
+    raw=$(docker logs --tail 300 open-webui 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+
+    # This is the exact symptom from README's Troubleshooting section: a fresh
+    # WEBUI_SECRET_KEY means every existing browser session is now invalid, and
+    # the UI just spins instead of saying so.
+    if printf "%s\n" "${raw}" | grep -q "Generating WEBUI_SECRET_KEY"; then
+        printf "⚠️  A new WEBUI_SECRET_KEY was generated — every browser session just died.\n" >&2
+        printf "   Fix: pin WEBUI_SECRET_KEY in .env (see README) so this stops happening.\n\n" >&2
+    fi
+
+    printf "%s\n" "${raw}" | tail -n "${count}"
+}
+
+# @cat WebUI
+# @cmd webui_status
+# @desc Check whether Open WebUI is reachable and print its URL
+function webui_status() {
+    # Checked via host.docker.internal (this container's view of the host), but
+    # displayed as localhost (what you actually type in YOUR browser).
+    local browser_url="http://localhost:4000/"
+    local code
+
+    if ! code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "${WEBUI_HOST}/" 2>&1); then
+        printf "❌ Cannot reach Open WebUI at %s\n" "${WEBUI_HOST}" >&2
+        printf "   %s\n" "${code}" >&2
+        printf "   Is the stack up? Start it with: ./start.sh\n" >&2
+        return 1
+    fi
+
+    if [[ "${code}" == "200" ]]; then
+        printf "  ✅ Open WebUI is up: \033[4m%s\033[0m\n" "${browser_url}"
+    else
+        printf "  ⚠️  Open WebUI responded with HTTP %s\n" "${code}" >&2
+        printf "     Check with: webui_logs\n" >&2
+        return 1
+    fi
+}
+
+# @cat Workspace
+# @cmd reset
+# @desc Restart the stack: docker compose down, then re-run ./start.sh
+function reset() {
+    local script_dir repo_root
+
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    repo_root=$(cd -- "${script_dir}/../.." && pwd)
+
+    if [[ ! -f "${repo_root}/start.sh" ]]; then
+        printf "❌ Could not find start.sh under %s\n" "${repo_root}" >&2
+        return 1
+    fi
+
+    printf "🔄 Restarting the stack (docker compose down, then ./start.sh)...\n\n"
+
+    (
+        cd "${repo_root}" &&
+        docker compose down &&
+        ./start.sh
+    )
+}
+
+# @cat Workspace
+# @cmd welcome
+# @desc Show this dynamic cheatsheet
+function welcome() {
+    [ -t 1 ] && stty sane 2>/dev/null
+    printf "\033[H\033[2J"
+
+    echo -e "\033[1;34m🤖  Local AI Stack — Dev Container\033[0m"
+    echo -e "   Ollama + Open WebUI on a single 24 GB GPU"
+    echo -e "   Open WebUI: \033[4mhttp://localhost:4000/\033[0m\n"
+
+    local script_path
+    script_path=$(readlink -f "${BASH_SOURCE[0]}")
+
+    awk '
+        /^[ \t]*# @cat[ \t]+/ { sub(/^[ \t]*# @cat[ \t]+/, ""); cat = $0; next; }
+        /^[ \t]*# @cmd[ \t]+/ { sub(/^[ \t]*# @cmd[ \t]+/, ""); cmd = $0; next; }
+        /^[ \t]*# @desc[ \t]+/ {
+            sub(/^[ \t]*# @desc[ \t]+/, ""); desc = $0;
+            if (cat != "" && cmd != "") { printf "%s|%s|%s\n", cat, cmd, desc; }
+        }
+    ' "${script_path}" | sort -t'|' -k1,1 -k2,2 | awk -F'|' '
+        {
+            if ($1 != current_cat) {
+                printf "\r\n\033[1;33m── %s ────────────────────────────────\033[0m\r\n", $1;
+                current_cat = $1;
+            }
+            printf "  \033[1;32m%-20s\033[0m %s\r\n", $2, $3;
+        }
+    '
+
+    echo -e "\n💡 \033[1;36mTip:\033[0m Open WebUI hangs forever on a prompt? Run \033[4mwebui_logs\033[0m — a silent stack means you are logged out, not slow.\n"
+}
+
+alias ls='ls -alh --color=auto'
+
+# Export functions for subshells
+export -f _require_ollama
+export -f _require_webui
+export -f list_tags
+export -f list_loaded
+export -f vram
+export -f watch_loaded
+export -f logs
+export -f chat
+export -f webui_logs
+export -f webui_status
+export -f reset
+export -f welcome
+
+# Display on startup
+welcome

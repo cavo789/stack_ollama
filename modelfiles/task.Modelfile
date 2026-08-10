@@ -1,0 +1,5 @@
+FROM qwen2.5-coder:3b
+
+# Chat titles and tags are ~50 tokens. A 32768 context costs 1.4 GB of KV
+# cache for nothing. Measured: 3.7 GB at 32768 vs 2.3 GB at 4096.
+PARAMETER num_ctx 4096
