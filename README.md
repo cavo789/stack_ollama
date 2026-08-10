@@ -19,7 +19,7 @@ Then open http://localhost:4000/.
 | code-fast | Commit messages, quick code review, regex, renaming, "how do I…", anything where you already know what you want | 0.2 – 1 s |
 | code-quality | Architecture decisions, non-obvious bugs, design trade-offs, anything that needs the model to actually reason | 60 – 90 s |
 | task-tiny | Never pick this manually. Open WebUI uses it to generate chat titles and tags. | instant |
-| nomic-embed-text | Never pick this manually. Used for RAG document embeddings. | — |
+| mxbai-embed-large | Never pick this manually. Used for RAG document embeddings. | — |
 
 ### Rule of thumb: default to `code-fast`.
 
@@ -38,7 +38,7 @@ All numbers measured on this machine, warm (model already loaded).
 
 Cold start adds 5 – 7 s while the weights are read from disk. With **OLLAMA_KEEP_ALIVE=-1**, models are never unloaded on idle, so this only happens once per container start.
 
-> Trade-off: `-1` keeps `code-fast` + `task-tiny` + `nomic-embed-text` permanently resident (~21.9 GB of the 22.4 GB budget). Fine on a single-user dev machine, but leaves almost no VRAM for anything else GPU-related — under WSL2 the GPU is shared with the Windows host, not partitioned, so other CUDA workloads (another container, NVENC encoding, local training/inference) will contend for the same pool while the stack is running.
+> Trade-off: `-1` keeps `code-fast` + `task-tiny` + `mxbai-embed-large` permanently resident (~22.0 GB of the 22.4 GB budget). Fine on a single-user dev machine, but leaves almost no VRAM for anything else GPU-related — under WSL2 the GPU is shared with the Windows host, not partitioned, so other CUDA workloads (another container, NVENC encoding, local training/inference) will contend for the same pool while the stack is running.
 
 ## VRAM budget
 
@@ -48,8 +48,8 @@ The GPU has 24467 MiB; the desktop takes ~500 MiB, leaving Ollama 22.4 GiB.
 | --- | --- |
 | code-fast | 19 GB |
 | task-tiny | 2.3 GB |
-| nomic-embed-text | 0.6 GB |
-| Total | **21.9 GB** |
+| mxbai-embed-large | 0.7 GB |
+| Total | **22.0 GB** |
 
 **OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. code-quality (27 GB loaded) cannot share the GPU with anything — Ollama evicts the others when you select it. That is expected.
 

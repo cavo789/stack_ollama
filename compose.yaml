@@ -48,8 +48,11 @@ services:
     environment:
       # Restrict concurrent requests to prevent VRAM context fragmentation
       - OLLAMA_NUM_PARALLEL=1
-      # 3 = chat model (19 GB) + task-tiny (2.3 GB) + embedder (0.6 GB) = 21.9 GB
+      # 3 = chat model (19 GB) + task-tiny (2.3 GB) + embedder (0.7 GB) = 22.0 GB
       # of the 22.4 GiB Ollama can use. It still refuses a model that won't fit.
+      # Embedder is mxbai-embed-large (669 MB) - nomic-embed-text (274 MB) was
+      # dropped: it produced embeddings with no usable semantic signal on this
+      # machine (cosine separation +0.05 vs +0.49 for mxbai-embed-large).
       - OLLAMA_MAX_LOADED_MODELS=3
       # -1 = never unload on idle. Dev machine, not shared with other GPU
       # workloads; reload cost (5-7 s for 18-20 GB) outweighs freeing idle VRAM.
@@ -94,12 +97,74 @@ services:
       - TASK_MODEL=task-tiny
       # RAG embeddings on GPU via Ollama instead of MiniLM on CPU
       - RAG_EMBEDDING_ENGINE=ollama
-      - RAG_EMBEDDING_MODEL=nomic-embed-text
+      - RAG_EMBEDDING_MODEL=mxbai-embed-large
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  anythingllm:
+    image: mintplexlabs/anythingllm
+    container_name: anythingllm
+    restart: unless-stopped
+    networks:
+      - ai_network
+    ports:
+      - "3001:3001"
+
+    # Needed for the Puppeteer/Chromium sandbox AnythingLLM's link-scraping
+    # agent skill uses. Unlike ollama/open-webui, this widens the container's
+    # attack surface — drop it if you never enable that agent skill.
+    cap_add:
+      - SYS_ADMIN
+
+    security_opt:
+      - no-new-privileges:true
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # /api/ping is AnythingLLM's own documented healthcheck endpoint.
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-s", "http://localhost:3001/api/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    environment:
+      - STORAGE_DIR=/app/server/storage
+      - LLM_PROVIDER=ollama
+      # Docker DNS on ai_network, same pattern as open-webui's OLLAMA_BASE_URL.
+      - OLLAMA_BASE_PATH=http://ollama:11434
+      # code-fast is already resident (see VRAM budget) - no extra pull, no eviction.
+      - OLLAMA_MODEL_PREF=code-fast
+      # Matches num_ctx in modelfiles/fast.Modelfile.
+      - OLLAMA_MODEL_TOKEN_LIMIT=16384
+      - EMBEDDING_ENGINE=ollama
+      - EMBEDDING_BASE_PATH=http://ollama:11434
+      - EMBEDDING_MODEL_PREF=mxbai-embed-large
+      # mxbai-embed-large has a 512-token context. Above that, every embedding
+      # call fails ("input length exceeds the context length") and workspaces
+      # stay silently empty - the upload itself reports success.
+      - EMBEDDING_MODEL_MAX_CHUNK_LENGTH=400
+      # Default is 1 - one HTTP call per chunk. 16 took 248-document indexing
+      # from a crawl to ~1m34s.
+      - OLLAMA_EMBEDDING_BATCH_SIZE=16
+      - VECTOR_DB=lancedb
+      # Pinned so JWTs and encrypted provider-key storage survive restarts -
+      # same failure mode as an unpinned WEBUI_SECRET_KEY.
+      - JWT_SECRET=${ANYTHINGLLM_JWT_SECRET:?missing .env}
+    volumes:
+      - anythingllm_storage:/app/server/storage
     depends_on:
       ollama:
         condition: service_healthy
 
 volumes:
+  anythingllm_storage:
   ollama_data:
   open-webui_data:
 

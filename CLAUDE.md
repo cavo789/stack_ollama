@@ -52,11 +52,11 @@ Three custom models are built from Modelfiles (Dockerfile-like syntax: `FROM`, `
 | `quality.Modelfile` → `code-quality` | `qwen3.6:35b-a3b` (MoE) | Architecture / non-obvious bugs / design trade-offs — only when the question needs real reasoning. |
 | `task.Modelfile` → `task-tiny` | `qwen2.5-coder:3b` | Never picked manually — Open WebUI uses it for chat titles/tags (`TASK_MODEL` in `compose.yaml`). Small `num_ctx` (4096) on purpose. |
 
-`nomic-embed-text` (RAG embeddings, `RAG_EMBEDDING_ENGINE=ollama`) is pulled directly, not built from a Modelfile.
+`mxbai-embed-large` (RAG embeddings, `RAG_EMBEDDING_ENGINE=ollama`) is pulled directly, not built from a Modelfile. `nomic-embed-text` was used originally but was dropped: on this machine it produced embeddings with no usable semantic signal (cosine separation between related/unrelated sentence pairs was +0.05, vs +0.49 for `mxbai-embed-large`) — RAG lookups silently returned nothing relevant even though documents indexed without error. `mxbai-embed-large` has a 512-token context, so `EMBEDDING_MODEL_MAX_CHUNK_LENGTH` in `compose.yaml` must stay at or below that or embedding calls fail silently (workspace stays empty, upload still reports success).
 
 ### VRAM budget — read before touching env vars or Modelfiles
 
-GPU has 24467 MiB; ~22.4 GiB usable by Ollama. `code-fast` (19 GB) + `task-tiny` (2.3 GB) + `nomic-embed-text` (0.6 GB) = 21.9 GB, which is why all three can be loaded together (`OLLAMA_MAX_LOADED_MODELS=3`). `code-quality` (27 GB loaded) cannot share the GPU with anything else — selecting it evicts the other models, and that's expected, not a bug to fix.
+GPU has 24467 MiB; ~22.4 GiB usable by Ollama. `code-fast` (19 GB) + `task-tiny` (2.3 GB) + `mxbai-embed-large` (0.7 GB) = 22.0 GB, which is why all three can be loaded together (`OLLAMA_MAX_LOADED_MODELS=3`). `code-quality` (27 GB loaded) cannot share the GPU with anything else — selecting it evicts the other models, and that's expected, not a bug to fix.
 
 **Never add `PARAMETER num_gpu` to a Modelfile.** Forcing it makes Ollama report 100% GPU while the driver silently pages the excess to host RAM over PCIe under WSL2 — measured cost is 22.8 tok/s instead of ~49, and the runner wedges in `Stopping...` until the container is restarted. Let Ollama compute the fit itself.
 
