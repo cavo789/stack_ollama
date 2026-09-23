@@ -1,0 +1,1 @@
+Our PHP web app runs on one server and stores user sessions in files (PHP's default handler). We are adding a second app server behind a load balancer. A colleague proposes enabling sticky sessions on the load balancer instead of changing the session storage. Should we? Give a recommendation and the trade-offs that decide it, in under 250 words.

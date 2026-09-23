@@ -292,6 +292,99 @@ function welcome() {
     '
 
     echo -e "\n💡 \033[1;36mTip:\033[0m Open WebUI hangs forever on a prompt? Run \033[4mwebui_logs\033[0m — a silent stack means you are logged out, not slow.\n"
+
+    _review_banner
+}
+
+# --- MODEL REVIEW REMINDER ---
+# benchmarks/history.md is written by /review_modelfiles, newest review first:
+# the first "## YYYY-MM-DD" heading is the last review, the first
+# "Next review due: YYYY-MM-DD" its due date (the template's placeholders
+# don't match the digit patterns).
+
+function _review_history() {
+    local script_dir
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    printf "%s\n" "${script_dir}/../../benchmarks/history.md"
+}
+
+# Prints "<last review date> <due date> <days until due, negative when late>".
+function _review_dates() {
+    local history last due
+
+    history=$(_review_history)
+    [[ -f "${history}" ]] || return 1
+
+    last=$(grep -Eom1 '^## [0-9]{4}-[0-9]{2}-[0-9]{2}' "${history}" | awk '{ print $2 }')
+    due=$(grep -Eom1 'Next review due: [0-9]{4}-[0-9]{2}-[0-9]{2}' "${history}" | awk '{ print $NF }')
+    [[ -n "${last}" ]] && [[ -n "${due}" ]] || return 1
+
+    printf "%s %s %s\n" "${last}" "${due}" \
+        "$((($(date -d "${due}" +%s) - $(date -d "$(date +%F)" +%s)) / 86400))"
+}
+
+# Shown at the bottom of `welcome`, every time: a quiet line while the review
+# isn't due (so the ad hoc option stays visible), a loud block once it is.
+function _review_banner() {
+    local last due days
+
+    if ! read -r last due days < <(_review_dates); then
+        echo -e "🔎 \033[1;36mModel review:\033[0m never run — type \033[4m/review_modelfiles\033[0m in Claude Code.\n"
+        return 0
+    fi
+
+    if ((days > 0)); then
+        echo -e "🔎 \033[1;36mModel review\033[0m  last ${last} · next due ${due} (in ${days} days)"
+        echo -e "   Run it any time: \033[4m/review_modelfiles\033[0m in Claude Code · status: \033[1;32mreview_models\033[0m\n"
+        return 0
+    fi
+
+    local late="today"
+    ((days < 0)) && late="$((-days)) days ago"
+    echo -e "\033[1;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m"
+    echo -e "🔔 \033[1;35mMODEL REVIEW DUE\033[0m — was due ${due} (${late}), last one ${last}"
+    echo -e "   Type \033[1;4m/review_modelfiles\033[0m in Claude Code: updates Ollama and every"
+    echo -e "   compose image, then benchmarks newer models against the current tiers."
+    echo -e "\033[1;35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+}
+
+# @cat Review
+# @cmd review_models
+# @desc Model review status + last results; `review_models check` = read-only update check
+function review_models() {
+    local history last due days script_dir
+
+    history=$(_review_history)
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
+    if [[ "${1:-}" == "check" ]]; then
+        # Read-only: reports what is outdated, changes nothing.
+        "${script_dir}/../../.claude/scripts/check_updates.sh"
+        return
+    fi
+
+    printf "\n\033[1;33m── Model review ────────────────────────────────\033[0m\n"
+    if read -r last due days < <(_review_dates); then
+        printf "  Last review   %s\n" "${last}"
+        if ((days > 0)); then
+            printf "  Next due      %s (in %s days)\n" "${due}" "${days}"
+        else
+            printf "  Next due      \033[1;35m%s — due now\033[0m\n" "${due}"
+        fi
+
+        # The summary bullets at the top of the newest review section.
+        printf "\n  Last review's outcome:\n"
+        awk '/^## [0-9]{4}-/ { on = 1; next } on && /^### / { exit } on && /^- / && !/Next review due/ { print }' "${history}" |
+            sed -E 's/\*\*//g; s/^/    /'
+    else
+        printf "  No review recorded yet.\n"
+    fi
+
+    printf "\n  Run a full review (any time, ~1 h, needs the GPU):\n"
+    printf "    \033[1;4m/review_modelfiles\033[0m in Claude Code\n"
+    printf "  Quick read-only check of what's outdated:\n"
+    printf "    \033[1;32mreview_models check\033[0m\n"
+    printf "  Full report: benchmarks/history.md\n\n"
 }
 
 alias ls='ls -alh --color=auto'
@@ -309,6 +402,10 @@ export -f webui_logs
 export -f webui_status
 export -f reset
 export -f welcome
+export -f _review_history
+export -f _review_dates
+export -f _review_banner
+export -f review_models
 
 # Display on startup
 welcome

@@ -16,29 +16,33 @@ Then open http://localhost:4000/.
 
 | Model | Use it for | Typical latency |
 | --- | --- | --- |
-| code-fast | Commit messages, quick code review, regex, renaming, "how do I…", anything where you already know what you want | 0.2 – 1 s |
-| code-quality | Architecture decisions, non-obvious bugs, design trade-offs, anything that needs the model to actually reason | 60 – 90 s |
+| code-fast | Commit messages, quick code review, regex, renaming, "how do I…", anything where you already know what you want | 0.3 – 6 s |
+| code-quality | Architecture decisions, non-obvious bugs, design trade-offs, anything that needs the model to actually reason | 5 – 70 s |
 | task-tiny | Never pick this manually. Open WebUI uses it to generate chat titles and tags. | instant |
 | mxbai-embed-large | Never pick this manually. Used for RAG document embeddings. | — |
 
 ### Rule of thumb: default to `code-fast`.
 
 Switch to `code-quality` only when the question genuinely needs thinking. `code-fast` answers most day-to-day questions
-before you finish reading them; code-quality will spend a minute reasoning about a one-line function if you let it.
+before you finish reading them; code-quality reasons first, which costs 5 – 70 s depending on the question.
+
+Scripts that call the API can skip the reasoning with `"think": false`: `code-quality` then answers in a few seconds
+and still scored 35/39 on the hardest code test (see `benchmarks/history.md`).
 
 ## Measured performance
 
-All numbers measured on this machine, warm (model already loaded).
+All numbers measured on this machine (Ollama 0.34.3), warm, with `.claude/scripts/bench.sh`. Full tables and history: [`benchmarks/history.md`](benchmarks/history.md).
 
 | Task | Model | Result |
 | --- | --- | --- |
-| One-line commit message | `code-fast` | 0.20 s, 150 tok/s |
-| "Who are you?" | `code-fast` | 0.75 s, 143 tok/s |
-| Full code review of a function | `code-quality` | ~80 s, 49.9 tok/s |
+| One-line commit message | `code-fast` | 0.3 s, ~145 tok/s |
+| 12 French questions from a 5k-token blog post | `code-fast` | 4 s |
+| Code review of a PHP function (with reasoning) | `code-quality` | 18 s, ~58 tok/s |
+| Hard Bash function from spec (with reasoning) | `code-quality` | 43 – 69 s |
 
-Cold start adds 5 – 7 s while the weights are read from disk. With **OLLAMA_KEEP_ALIVE=-1**, models are never unloaded on idle, so this only happens once per container start.
+Cold start adds 4 – 10 s while the weights are read from disk. With **OLLAMA_KEEP_ALIVE=-1**, models are never unloaded on idle, so this only happens once per container start.
 
-> Trade-off: `-1` keeps `code-fast` + `task-tiny` + `mxbai-embed-large` permanently resident (~22.0 GB of the 22.4 GB budget). Fine on a single-user dev machine, but leaves almost no VRAM for anything else GPU-related — under WSL2 the GPU is shared with the Windows host, not partitioned, so other CUDA workloads (another container, NVENC encoding, local training/inference) will contend for the same pool while the stack is running.
+> Trade-off: `-1` keeps `code-fast` + `task-tiny` + `mxbai-embed-large` permanently resident (~21 GB of the 22.4 GB budget). Fine on a single-user dev machine, but leaves almost no VRAM for anything else GPU-related — under WSL2 the GPU is shared with the Windows host, not partitioned, so other CUDA workloads (another container, NVENC encoding, local training/inference) will contend for the same pool while the stack is running.
 
 ## VRAM budget
 
@@ -46,33 +50,36 @@ The GPU has 24467 MiB; the desktop takes ~500 MiB, leaving Ollama 22.4 GiB.
 
 | Loaded together | Size |
 | --- | --- |
-| code-fast | 19 GB |
+| code-fast | 18 GB |
 | task-tiny | 2.3 GB |
-| mxbai-embed-large | 0.7 GB |
-| Total | **22.0 GB** |
+| mxbai-embed-large | 0.6 GB |
+| Total | **20.9 GB** |
 
-**OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. code-quality (27 GB loaded) cannot share the GPU with anything — Ollama evicts the others when you select it. That is expected.
+**OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. `code-quality` (17 GB at its 32k context) also coexists with task-tiny and the embedder, but not with code-fast — Ollama evicts code-fast when you select it. That is expected.
 
-## Why code-quality shows 13%/87% CPU/GPU
-
-`qwen3.6:35b-a3b` needs 25.5 GiB in Q4_K_M and only 22.4 GiB are available, so Ollama keeps 2 layers of 41 in system RAM. **This is not a problem to fix.**
-
-The alternative was `qwen3.6:27b` (17 GB, fits 100% on the GPU). It was measured head-to-head on the same prompt and lost:
-
-| | qwen3.6:27b (dense) | code-quality (35B-A3B MoE) |
-| GPU residency | 100% | 87% |
-| Throughput | 27.6 tok/s | **49.9 tok/s** |
-| Generation time | 92 s | **80 s** |
-
-A Mixture-of-Experts model activates ~3B of its 36B parameters per token, which buys far more than the two CPU layers cost. Reducing `num_ctx` does not help — the weights are what overflow, not the KV cache.
+Every model runs 100% on the GPU (`ollama ps` → `PROCESSOR 100% GPU`). Before the 2026-09-23 review, code-quality ran 13%/87% CPU/GPU; see the history for how that went away.
 
 ## Never add `num_gpu`
 
-Forcing `PARAMETER num_gpu 999` makes Ollama report a triumphant `100% GPU` while the driver silently pages the excess to host RAM over PCIe under WSL2. Measured cost: **22.8 tok/s** instead of 49, and the runner wedges in `Stopping...` until the container is restarted. Let Ollama compute the fit.
+Forcing `PARAMETER num_gpu 999` makes Ollama report a triumphant `100% GPU` while the driver silently pages the excess to host RAM over PCIe under WSL2. Measured cost (on the previous code-quality model): **22.8 tok/s** instead of 49, and the runner wedges in `Stopping...` until the container is restarted. Let Ollama compute the fit.
 
 ## Changing a model
 
 Edit the relevant file in `modelfiles/`, then run `./start.sh`. To swap the base model of a tier, change only its `FROM` line — the `code-fast` / `code-quality` names describe the role, not the underlying model, so they stay accurate.
+
+### Is there a better model now? (`/review_modelfiles`)
+
+Every ~6 weeks, run `/review_modelfiles` in Claude Code. It updates Ollama, looks for newer registry models that fit the GPU **without spilling into system RAM**, benchmarks them against the current tiers on this machine, and proposes `FROM` changes. The steps are plain scripts you can also run by hand:
+
+```bash
+.claude/scripts/check_updates.sh                 # Ollama/images/base models outdated? (read-only)
+.claude/scripts/update_stack.sh                  # pull every compose service with a newer image
+.claude/scripts/check_fit.sh qwen3.8:27b         # fits the GPU? (no download)
+.claude/scripts/bench.sh --tier fast --think off <model>   # measure on this GPU
+.claude/scripts/grade.sh benchmarks/runs/<run>   # score the answers (5 pts per prompt)
+```
+
+Results and decisions are kept in [`benchmarks/history.md`](benchmarks/history.md); the dev container's `welcome` reminds you when the next review is due.
 
 ## Working inside the dev container
 
@@ -88,6 +95,7 @@ Opening this repo in the dev container (`.devcontainer/`) sources a small shell 
 | `logs [n]` | Last *n* Ollama API request lines |
 | `webui_status` | Checks Open WebUI is reachable and prints its URL |
 | `webui_logs [n]` | Last *n* Open WebUI log lines; auto-flags a regenerated `WEBUI_SECRET_KEY` |
+| `review_models [check]` | When the last model review ran, when the next is due, what it changed; `check` lists what is outdated (read-only) |
 
 ## First run: create `.env`
 
@@ -131,7 +139,9 @@ compose.yaml            # the stack
 start.sh                # up + rebuild models
 modelfiles/
   fast.Modelfile        # -> code-fast     (from qwen3-coder:30b)
-  quality.Modelfile     # -> code-quality  (from qwen3.6:35b-a3b)
+  quality.Modelfile     # -> code-quality  (from qwen3.8:27b-mtp-q4_K_M)
   task.Modelfile        # -> task-tiny     (from qwen2.5-coder:3b)
+.claude/scripts/         # model review: check_updates, check_fit, bench, grade
+benchmarks/              # frozen prompts + rubrics, history.md (review log)
 .devcontainer/           # VS Code dev container + shell cheatsheet (welcome, chat, webui_logs, ...)
 ```

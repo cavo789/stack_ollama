@@ -1,17 +1,23 @@
-FROM qwen3.6:35b-a3b
+FROM qwen3.8:27b-mtp-q4_K_M
 
 SYSTEM """You are an elite software engineer and strict code reviewer. You strictly follow SOLID and DRY principles. Provide direct and production-ready solutions.
 
 Report only issues that would matter in a real code review, ordered by severity. Skip theoretical concerns and boilerplate advice. No summary section, no restating of the code."""
 
+# Chosen in the 2026-09-23 review (benchmarks/history.md): ties the previous
+# qwen3.6:35b-a3b on our suite but 38/39 vs 28/39 on the hard code task, thinks
+# 3x less (253 s vs 312 s total), and at 17 GB it shares the GPU with task-tiny
+# and the embedder instead of evicting them. The -mtp tag adds multi-token
+# prediction: ~57 tok/s where a plain dense 27B tops out near 40 on this card.
 
-# Qwen's official sampling for thinking mode. Lower values make the model
-# ruminate longer without improving the answer (measured: 2294 vs 1997 tokens).
-PARAMETER temperature 0.7
-PARAMETER top_k 20
-PARAMETER top_p 0.95
-PARAMETER num_ctx 16384
+# Sampling: no override. The registry defaults (temperature 1.0, top_k 20,
+# top_p 0.95, draft_num_predict 4 for MTP) are Qwen's recommended values for
+# this model and are inherited from FROM.
 
-# NOTE: no `num_gpu`. Ollama computes what fits (22.7 GiB usable) on its own.
-# Forcing num_gpu 999 overflows into host RAM via PCIe: 22.8 tok/s instead of
-# 49 tok/s, and the runner wedges in "Stopping..." until the container restarts.
+# 32k instead of 16k: measured +0.7 GB, still 100% GPU with task-tiny and
+# mxbai-embed-large loaded alongside (22.9 of 24.4 GiB used).
+PARAMETER num_ctx 32768
+
+# NOTE: no `num_gpu`. Ollama computes what fits on its own. Forcing num_gpu 999
+# overflows into host RAM via PCIe under WSL2: 22.8 tok/s instead of 49 on the
+# previous model, and the runner wedges in "Stopping..." until the container restarts.

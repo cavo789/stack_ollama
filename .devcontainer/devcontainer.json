@@ -49,12 +49,15 @@
         "foxundermoon.shell-format",
         "ms-azuretools.vscode-docker",
         "redhat.vscode-yaml",
-        "mikestead.dotenv"
+        "mikestead.dotenv",
+        "ahnafnafee.modelfile-syntax"
       ],
       "settings": {
-        // Modelfiles use Dockerfile syntax: FROM, PARAMETER, SYSTEM.
+        // Ollama Modelfiles get their own language (ahnafnafee.modelfile-syntax):
+        // highlighting, linting of PARAMETER names, hovers. Explicit mapping because
+        // the extension only matches Modelfile, Modelfile.* and *.modelfile.
         "files.associations": {
-          "*.Modelfile": "dockerfile"
+          "*.Modelfile": "modelfile"
         },
         "editor.formatOnSave": true,
         "[shellscript]": {
