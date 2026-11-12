@@ -12,21 +12,23 @@ Then open http://localhost:4000/.
 
 `start.sh` brings the stack up, waits for Ollama to pass its healthcheck, and rebuilds the three custom models from `modelfiles/`. It is idempotent: rebuilding only rewrites manifests, weight blobs are reused by digest.
 
-## Which model to use
+## Which model I use
 
-| Model | Use it for | Typical latency |
-| --- | --- | --- |
-| code-fast | Commit messages, quick code review, regex, renaming, "how do I…", anything where you already know what you want | 0.3 – 6 s |
-| code-quality | Architecture decisions, non-obvious bugs, design trade-offs, anything that needs the model to actually reason | 5 – 70 s |
-| task-tiny | Never pick this manually. Open WebUI uses it to generate chat titles and tags. | instant |
-| mxbai-embed-large | Never pick this manually. Used for RAG document embeddings. | — |
+| Model | Base model (`FROM`) | What I use it for | Typical latency |
+| --- | --- | --- | --- |
+| code-fast | `qwen3-coder:30b` | Commit messages, quick code review, regex, renaming, "how do I…", anything where I already know what I want | 0.3 – 6 s |
+| code-quality | `qwen3.8:27b-mtp-q4_K_M` | Architecture decisions, non-obvious bugs, design trade-offs — when I need the model to actually reason | 5 – 70 s |
+| task-tiny | `qwen2.5-coder:3b` | I never pick it myself: Open WebUI uses it to generate chat titles and tags. | instant |
+| mxbai-embed-large | `mxbai-embed-large` (pulled directly, no Modelfile) | I never pick it myself: used for RAG document embeddings. | — |
 
-### Rule of thumb: default to `code-fast`.
+The base models are the `FROM` lines in `modelfiles/`; this table is kept in sync by `/review_modelfiles`.
 
-Switch to `code-quality` only when the question genuinely needs thinking. `code-fast` answers most day-to-day questions
-before you finish reading them; code-quality reasons first, which costs 5 – 70 s depending on the question.
+### My rule of thumb: `code-fast` by default.
 
-Scripts that call the API can skip the reasoning with `"think": false`: `code-quality` then answers in a few seconds
+I switch to `code-quality` only when the question genuinely needs thinking. `code-fast` answers most of my day-to-day
+questions before I finish reading them; code-quality reasons first, which costs 5 – 70 s depending on the question.
+
+In my scripts that call the API, I skip the reasoning with `"think": false`: `code-quality` then answers in a few seconds
 and still scored 35/39 on the hardest code test (see `benchmarks/history.md`).
 
 ## Measured performance
@@ -55,7 +57,7 @@ The GPU has 24467 MiB; the desktop takes ~500 MiB, leaving Ollama 22.4 GiB.
 | mxbai-embed-large | 0.6 GB |
 | Total | **20.9 GB** |
 
-**OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. `code-quality` (17 GB at its 32k context) also coexists with task-tiny and the embedder, but not with code-fast — Ollama evicts code-fast when you select it. That is expected.
+**OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. `code-quality` (17 GB at its 32k context) also coexists with task-tiny and the embedder, but not with code-fast — Ollama evicts code-fast when I select it. That is expected.
 
 Every model runs 100% on the GPU (`ollama ps` → `PROCESSOR 100% GPU`). Before the 2026-09-23 review, code-quality ran 13%/87% CPU/GPU; see the history for how that went away.
 
@@ -65,11 +67,11 @@ Forcing `PARAMETER num_gpu 999` makes Ollama report a triumphant `100% GPU` whil
 
 ## Changing a model
 
-Edit the relevant file in `modelfiles/`, then run `./start.sh`. To swap the base model of a tier, change only its `FROM` line — the `code-fast` / `code-quality` names describe the role, not the underlying model, so they stay accurate.
+I edit the relevant file in `modelfiles/`, then run `./start.sh`. To swap the base model of a tier, I change only its `FROM` line — the `code-fast` / `code-quality` names describe the role, not the underlying model, so they stay accurate.
 
 ### Is there a better model now? (`/review_modelfiles`)
 
-Every ~6 weeks, run `/review_modelfiles` in Claude Code. It updates Ollama, looks for newer registry models that fit the GPU **without spilling into system RAM**, benchmarks them against the current tiers on this machine, and proposes `FROM` changes. The steps are plain scripts you can also run by hand:
+Every ~6 weeks, I run `/review_modelfiles` in Claude Code. It updates Ollama, looks for newer registry models that fit the GPU **without spilling into system RAM**, benchmarks them against the current tiers on this machine, and proposes `FROM` changes. The steps are plain scripts I can also run by hand:
 
 ```bash
 .claude/scripts/check_updates.sh                 # Ollama/images/base models outdated? (read-only)
@@ -79,7 +81,7 @@ Every ~6 weeks, run `/review_modelfiles` in Claude Code. It updates Ollama, look
 .claude/scripts/grade.sh benchmarks/runs/<run>   # score the answers (5 pts per prompt)
 ```
 
-Results and decisions are kept in [`benchmarks/history.md`](benchmarks/history.md); the dev container's `welcome` reminds you when the next review is due.
+Results and decisions are kept in [`benchmarks/history.md`](benchmarks/history.md); the dev container's `welcome` reminds me when the next review is due.
 
 ## Working inside the dev container
 

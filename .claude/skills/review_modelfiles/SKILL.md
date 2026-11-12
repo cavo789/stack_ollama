@@ -138,6 +138,11 @@ diff before committing. Never commit yourself.
   should match the raw candidate's.
 - Update `CLAUDE.md` (tier table, VRAM budget), `README.md` (latency, measured
   performance, VRAM table), and size comments in `compose.yaml`.
+- Keep the real model names in `README.md` in sync with the `FROM` lines of
+  `modelfiles/` (`grep -H '^FROM' modelfiles/*.Modelfile`): the
+  "Base model (`FROM`)" column of the "Which model I use" table and the
+  `(from …)` comments in the "Files" section. Do this check at every review,
+  even when no tier changed — the README must never name a stale base model.
 
 ## 9. Report (always, even when nothing changes)
 

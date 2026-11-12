@@ -39,7 +39,8 @@ The model landscape moves fast; `/review_modelfiles` (`.claude/skills/review_mod
 
 - `list_tags` — every model Ollama knows about, from `/api/tags`
 - `list_loaded` — `ollama ps`, i.e. what's currently in VRAM and its CPU/GPU split
-- `vram` — `nvidia-smi` summary from inside the container
+- `vram [-f|--follow [secs]]` — GPU name, VRAM used and GPU busy (from `nvidia-smi` inside the container) plus the loaded models (`ollama ps`) and the `ollama stop <model>` command to free their VRAM; `-f`/`--follow` refreshes it in place every second (or every *secs*) until Ctrl+C, and a plain `vram` ends with a tip pointing to it (the devcontainer has no `nvidia-smi` of its own; `welcome` detects the card the same way and falls back to "GPU not detected" when the stack is down)
+- `tips` — copy-paste commands to run on the **host**: `watch -n 1 docker exec ollama ollama ps`, `nvidia-smi`, `docker stats`, live logs, and the WSL2 "Shared GPU memory" check
 - `logs [n]` — last *n* GIN request log lines from the `ollama` container (ANSI stripped)
 - `chat [fast|quality|<model>]` — interactive `ollama run` session; resolves local model names first so a typo can't trigger a multi-GB registry pull
 - `webui_logs [n]` — last *n* log lines from the `open-webui` container; auto-flags a regenerated `WEBUI_SECRET_KEY` (the #1 documented failure mode — see below)

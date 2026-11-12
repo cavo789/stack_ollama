@@ -1,0 +1,1 @@
+Bug report: `total_pages` in this project returns one page too many when the number of items is an exact multiple of the page size (20 items with 10 per page gives 3 pages instead of 2), and 0 items should give 0 pages. Fix it.

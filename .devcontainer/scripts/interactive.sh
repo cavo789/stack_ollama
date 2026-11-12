@@ -34,6 +34,24 @@ function _require_webui() {
     fi
 }
 
+# Prints "<GPU name>|<total VRAM in MiB>", or fails silently. This devcontainer
+# has no nvidia-smi of its own: the ollama container is the one with the GPU,
+# so the card can only be detected while the stack is up.
+function _gpu_info() {
+    local state csv
+    state=$(docker inspect -f '{{.State.Running}}' ollama 2>/dev/null) || true
+    [[ "${state}" == "true" ]] || return 1
+
+    # `welcome` runs on every new shell: never let a stuck daemon block it.
+    csv=$(timeout 3 docker exec ollama nvidia-smi \
+        --query-gpu=name,memory.total \
+        --format=csv,noheader,nounits 2>/dev/null | head -n 1) || return 1
+    [[ -n "${csv}" ]] || return 1
+
+    # The name itself may contain spaces but never a comma.
+    printf "%s|%s\n" "$(printf "%s" "${csv%,*}" | xargs)" "$(printf "%s" "${csv##*,}" | xargs)"
+}
+
 # --- COMMAND DEFINITIONS ---
 
 # @cat Ollama
@@ -76,29 +94,130 @@ function list_loaded() {
 
 # @cat Ollama
 # @cmd vram
-# @desc Show GPU memory usage and load on the card
+# @desc GPU memory, load and loaded models (-f | --follow [secs] = live refresh)
 function vram() {
     _require_ollama || return 1
 
-    local csv used total util
+    if [[ "${1:-}" == "-f" ]] || [[ "${1:-}" == "--follow" ]]; then
+        local interval="${2:-1}"
+
+        if [[ ! -t 1 ]]; then
+            printf "❌ 'vram -f' needs an interactive terminal.\n" >&2
+            return 1
+        fi
+        if [[ ! "${interval}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            printf "❌ Invalid interval '%s' (seconds, e.g. vram -f 2)\n" "${interval}" >&2
+            return 1
+        fi
+
+        # A plain loop rather than `watch`: watch runs `sh -c`, which can't see
+        # bash functions. Home the cursor and erase what's left below instead
+        # of clearing the whole screen, so the display doesn't flicker.
+        printf "\033[2J"
+        while true; do
+            printf "\033[H"
+            printf "  ⏱️  %s — every %ss, Ctrl+C to exit\033[K\n\n" "$(date +%T)" "${interval}"
+            _vram_snapshot 2>&1 | sed 's/$/\x1b[K/'
+            printf "\033[J"
+            sleep "${interval}"
+        done
+    fi
+
+    _vram_snapshot || return 1
+    printf "\n  💡 \033[1;36mTip:\033[0m \033[1;32mvram -f\033[0m | \033[1;32mvram --follow [secs]\033[0m refreshes these values live (Ctrl+C to exit).\n"
+}
+
+# One reading of the card: name, VRAM used/total, GPU load, loaded models.
+function _vram_snapshot() {
+    local csv name used total util
 
     if ! csv=$(docker exec ollama nvidia-smi \
-        --query-gpu=memory.used,memory.total,utilization.gpu \
+        --query-gpu=name,memory.used,memory.total,utilization.gpu \
         --format=csv,noheader,nounits 2>&1); then
         printf "❌ nvidia-smi failed inside the ollama container\n" >&2
         printf "   %s\n" "${csv}" >&2
         return 1
     fi
 
-    IFS=', ' read -r used total util <<<"${csv}"
+    # Split on commas only: the GPU name contains spaces.
+    IFS=',' read -r name used total util <<<"$(head -n 1 <<<"${csv}")"
+    name=$(xargs <<<"${name}")
+    used=$(xargs <<<"${used}")
+    total=$(xargs <<<"${total}")
+    util=$(xargs <<<"${util}")
 
-    if [[ -z "${total}" ]] || [[ "${total}" -le 0 ]]; then
+    if [[ ! "${total}" =~ ^[0-9]+$ ]] || ((total <= 0)); then
         printf "❌ Could not parse nvidia-smi output: %s\n" "${csv}" >&2
         return 1
     fi
 
-    printf "  🎛️  VRAM %s / %s MiB (%s%%)   GPU load %s%%\n" \
-        "${used}" "${total}" "$((used * 100 / total))" "${util}"
+    local pct=$((used * 100 / total))
+
+    printf "  🖥️  %s\n\n" "${name}"
+    printf "  💾 VRAM used    %s %3s%%   %s / %s MiB, %s MiB free\n" \
+        "$(_bar "${pct}")" "${pct}" "${used}" "${total}" "$((total - used))"
+    printf "                 Memory held by the loaded models (stays high while they're loaded).\n"
+    printf "  ⚡ GPU busy     %s %3s%%\n" "$(_bar "${util}")" "${util}"
+    printf "                 Share of the last second the GPU spent computing: high while a\n"
+    printf "                 model is generating, ~0%% when idle.\n"
+
+    # Same source as list_loaded. `ollama ps` always prints its header, so a
+    # single line means nothing is loaded.
+    local loaded
+    loaded=$(docker exec ollama ollama ps 2>&1)
+    printf "\n  📦 Loaded models — SIZE is their share of VRAM used; PROCESSOR should say 100%% GPU\n"
+    if [[ $(wc -l <<<"${loaded}") -le 1 ]]; then
+        printf "     (none — no model in memory)\n"
+    else
+        local line
+        while IFS= read -r line; do
+            printf "     %s\n" "${line}"
+        done <<<"${loaded}"
+
+        # The ID column is Ollama's model ID, not a container: `docker rm` on it
+        # does nothing useful. `ollama stop` frees the VRAM and keeps the model
+        # on disk (the next request reloads it); `ollama rm` would delete it.
+        printf "\n  💡 \033[1;36mTip:\033[0m free a model's VRAM (stays on disk, reloads on next use):\n"
+        printf "       \033[1;32mdocker exec ollama ollama stop %s\033[0m\n" "$(awk 'NR == 2 { print $1 }' <<<"${loaded}")"
+    fi
+}
+
+# 20-cell bar for a 0-100 percentage.
+function _bar() {
+    local pct="${1:-0}" i bar=""
+    ((pct > 100)) && pct=100
+    for ((i = 0; i < 20; i++)); do
+        if ((i < (pct + 2) / 5)); then bar+="█"; else bar+="░"; fi
+    done
+    printf "%s" "${bar}"
+}
+
+# @cat Workspace
+# @cmd tips
+# @desc Handy commands to run on the HOST: live VRAM/RAM monitoring, logs, spill detection
+function tips() {
+    printf "\n\033[1;33m── Live monitoring (host terminal, Ctrl+C to exit) ─────────\033[0m\n"
+    printf "  \033[1;32m%s\033[0m\n" "watch -n 1 docker exec ollama ollama ps"
+    printf "      Models in memory, size and CPU/GPU split. Anything under 100%% GPU is slow.\n"
+    printf "  \033[1;32m%s\033[0m\n" "watch -n 1 nvidia-smi"
+    printf "      Full GPU view: VRAM used, load, temperature, power.\n"
+    printf "  \033[1;32m%s\033[0m\n" "nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv -l 1"
+    printf "      Same, one compact line per second — easy to scroll back or redirect to a file.\n"
+    printf "  \033[1;32m%s\033[0m\n" "docker stats ollama open-webui"
+    printf "      Host RAM and CPU per container. RAM growing on 'ollama' = layers left the GPU.\n"
+
+    printf "\n\033[1;33m── Logs ─────────────────────────────────────────────────────\033[0m\n"
+    printf "  \033[1;32m%s\033[0m\n" "docker logs -f --since 1m ollama"
+    printf "      Follow Ollama live: model loads, offload decisions (\"offloaded N/M layers\").\n"
+    printf "  \033[1;32m%s\033[0m\n" "docker logs -f --since 1m open-webui"
+    printf "      Follow Open WebUI live (a stuck prompt shows up here first).\n"
+
+    printf "\n\033[1;33m── WSL2 gotcha: silent paging to host RAM ───────────────────\033[0m\n"
+    printf "  Windows Task Manager → Performance → GPU → \033[1mShared GPU memory\033[0m.\n"
+    printf "  If it climbs while a model runs, the driver is paging VRAM over PCIe:\n"
+    printf "  'ollama ps' may still say 100%% GPU, but tok/s halves. See CLAUDE.md (num_gpu).\n"
+
+    printf "\n  Inside this container: \033[1;32mwatch_loaded\033[0m, \033[1;32mvram\033[0m, \033[1;32mlogs\033[0m do the same without typing.\n\n"
 }
 
 # @cat Ollama
@@ -268,7 +387,14 @@ function welcome() {
     printf "\033[H\033[2J"
 
     echo -e "\033[1;34m🤖  Local AI Stack — Dev Container\033[0m"
-    echo -e "   Ollama + Open WebUI on a single 24 GB GPU"
+
+    local gpu gpu_name gpu_mib
+    if gpu=$(_gpu_info); then
+        IFS='|' read -r gpu_name gpu_mib <<<"${gpu}"
+        echo -e "   Ollama + Open WebUI on \033[1m${gpu_name}\033[0m ($(awk -v m="${gpu_mib}" 'BEGIN { printf "%.1f", m / 1024 }') GiB VRAM)"
+    else
+        echo -e "   Ollama + Open WebUI — GPU not detected (stack down? start it with ./start.sh)"
+    fi
     echo -e "   Open WebUI: \033[4mhttp://localhost:4000/\033[0m\n"
 
     local script_path
@@ -291,7 +417,8 @@ function welcome() {
         }
     '
 
-    echo -e "\n💡 \033[1;36mTip:\033[0m Open WebUI hangs forever on a prompt? Run \033[4mwebui_logs\033[0m — a silent stack means you are logged out, not slow.\n"
+    echo -e "\n💡 \033[1;36mTip:\033[0m Open WebUI hangs forever on a prompt? Run \033[4mwebui_logs\033[0m — a silent stack means you are logged out, not slow."
+    echo -e "💡 \033[1;36mTip:\033[0m Run \033[1;32mtips\033[0m for host-side commands to watch VRAM / RAM live while Ollama works.\n"
 
     _review_banner
 }
@@ -392,9 +519,13 @@ alias ls='ls -alh --color=auto'
 # Export functions for subshells
 export -f _require_ollama
 export -f _require_webui
+export -f _gpu_info
+export -f tips
 export -f list_tags
 export -f list_loaded
 export -f vram
+export -f _vram_snapshot
+export -f _bar
 export -f watch_loaded
 export -f logs
 export -f chat

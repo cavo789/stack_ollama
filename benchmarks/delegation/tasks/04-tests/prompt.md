@@ -1,0 +1,1 @@
+`shop/pricing.py` and `shop/shipping.py` have no tests. Write a thorough unit-test suite in `tests/test_pricing.py` and `tests/test_shipping.py`, covering every rule, branch and boundary value. Do not change the code under test.

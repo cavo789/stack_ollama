@@ -1,0 +1,1 @@
+Customer support reports that some invoices do not add up: on certain orders with a coupon, the totals at the bottom of the invoice differ by a cent or two from the sum of the invoice lines. It does not happen on every order. Find the root cause or causes and fix them, so that the rule stated in `shop/orders.py` always holds.
