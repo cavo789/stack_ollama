@@ -33,14 +33,14 @@ and still scored 35/39 on the hardest code test (see `benchmarks/history.md`).
 
 ## Measured performance
 
-All numbers measured on this machine (Ollama 0.34.3), warm, with `.claude/scripts/bench.sh`. Full tables and history: [`benchmarks/history.md`](benchmarks/history.md).
+All numbers measured on this machine (Ollama 0.40.21), warm, with `.claude/scripts/bench.sh`. Full tables and history: [`benchmarks/history.md`](benchmarks/history.md).
 
 | Task | Model | Result |
 | --- | --- | --- |
-| One-line commit message | `code-fast` | 0.3 s, ~145 tok/s |
+| One-line commit message | `code-fast` | 0.3 s, ~146 tok/s |
 | 12 French questions from a 5k-token blog post | `code-fast` | 4 s |
-| Code review of a PHP function (with reasoning) | `code-quality` | 18 s, ~58 tok/s |
-| Hard Bash function from spec (with reasoning) | `code-quality` | 43 – 69 s |
+| Code review of a PHP function (with reasoning) | `code-quality` | 16 s, ~72 tok/s |
+| Hard Bash function from spec (with reasoning) | `code-quality` | 33 – 69 s |
 
 Cold start adds 4 – 10 s while the weights are read from disk. With **OLLAMA_KEEP_ALIVE=-1**, models are never unloaded on idle, so this only happens once per container start.
 

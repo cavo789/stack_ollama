@@ -20,6 +20,126 @@ How the numbers are produced (all on this machine: RTX PRO 4000 Blackwell
 
 ---
 
+## 2026-12-05 — Ollama 0.40.21, tiers unchanged, Qwen4-35B-A3B rejected
+
+- **Ollama 0.34.3 → 0.40.21** · Open WebUI and AnythingLLM images updated · no base model republished
+- Tier changes: **none** — code-fast, code-quality, task-tiny, mxbai-embed-large all kept
+- Candidates benchmarked: `qwen4:35b-a3b-q4_K_M` (asked for by the user), `inkling-2-mini`
+- `bench.sh` fixed for Ollama 0.40 (see Method changes)
+- **Next review due: 2027-01-16**
+
+### What changed and how
+
+1. **Updated the whole stack.** `update_stack.sh` tagged `ollama/ollama:rollback-20261205`,
+   `open-webui:rollback-20261205`, `anythingllm:rollback-20261205`, and backed up
+   `local-ai-stack_open-webui_data_backup-20261205` and
+   `local-ai-stack_anythingllm_storage_backup-20261205`. All three services
+   healthy; no `Generating WEBUI_SECRET_KEY` in the logs (sessions kept).
+2. **The update sped up code-quality by 25 %** with no config change (58 → 72.5 tok/s).
+   No regression anywhere.
+3. **Qwen4-35B-A3B** (released 2 days before this review; a blog post claimed
+   "18 GB of VRAM") was pulled and benchmarked. It doesn't fit: see Rejected.
+
+### Gains (Ollama update only — same models, same prompts and seeds)
+
+| | 0.34.3 | 0.40.21 | Change |
+|---|---|---|---|
+| code-fast generation | 140.8 tok/s | 145.8 tok/s | +4 % |
+| code-fast prefill | 3 149 tok/s | 4 179 tok/s | +33 % |
+| code-quality generation (ctx 32k) | 58 tok/s | 72.5 tok/s | **+25 %** |
+| code-quality prefill | 1 028 tok/s | 1 169 tok/s | +14 % |
+| code-quality total wall (01–07, 3 seeds) | 261 s | 258 s | same (more thinking tokens: 17.7k vs 14.2k) |
+| code-quality + task-tiny + embedder | 22.9 GiB, all 100 % GPU | 22.0 GiB (22 548 MiB), all 100 % GPU | still coexist |
+
+### Full results (grade.sh)
+
+| Model | Ollama | Size GB | GPU % | gen tok/s | prefill tok/s | tokens | wall s | commit | bug | design~ | code | review | longctx | questions-fr | **total** |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| code-fast | 0.40.21 | 18 | 100→100 | 145.8 | 4179 | 3760 | 29 | 4 | 4 | 5 | 2 (23/39) | 4 | 5 | 5 | **29**/35 |
+| code-quality (ctx 32k) | 0.40.21 | 15.7 | 100→100 | 72.5 | 1169 | 17728 | 258 | 5 | 5 | 2 | 3 (31/39) | 5 | 5 | 5 | **30**/35 |
+| inkling-2-mini, quality | 0.40.21 | 1.6 ¹ | 100→100 | 80.8 | 1817 | 52297 | 658 | 3 | 5 | 4 | 0 (3/39) | 4 | 5 | 5 | **26**/35 |
+| qwen4:35b-a3b-q4_K_M, quality, ctx 32k | 0.40.21 | 33.8 | **61→60** | 78.1 | 2762 | 89554 | **1154** | 4 | 5 | 4 | 2 (23/39) | 4 | 5 | 5 | **29**/35 |
+
+¹ `/api/ps` reports 1.6 GB for inkling-2-mini on 0.40.21, while nvidia-smi
+showed 20.6 GB used with it alone: the reported size is wrong for that
+architecture. Trust `VRAM used` in `summary.json` for new architectures.
+
+**Design overrides** (Claude's reading of `03-design` vs the keyword score):
+code-fast **2** (generic, never names the shared store's downside, ends with a
+hallucinated "Commit message" line again) · code-quality **4** (the most
+concrete answer: php.ini lines, drain/deploy, Redis replica — but 278 words for
+a 250 limit) · qwen4 **4** (complete and 229 words, but no SPOF/replication
+for the store) · inkling-2-mini not read (eliminated on code).
+With overrides: **code-quality 32**, qwen4 29, code-fast 26, inkling 26.
+
+`04-code` per seed: code-fast 6 / 11 / 6 (was 31/39 last time — same model,
+seed noise); code-quality 13 / 6 / 12 — seed 43 has a real bug (returns 1
+whenever both versions have a pre-release, without comparing identifiers), not
+a grader misfire; qwen4 0 / 13 / 10.
+
+### Decisions
+
+- **code-quality: kept (qwen3.8:27b-mtp-q4_K_M).** Best score (32), 100 % GPU,
+  coexists with task-tiny + embedder, and now 25 % faster on 0.40.21.
+- **code-fast: kept (qwen3-coder:30b).** No new natively non-thinking coder in
+  the registry. Qwen4 and inkling-2-mini both think by default.
+- **task-tiny, mxbai-embed-large: kept.** No candidate looked at.
+
+### Rejected candidates
+
+- `qwen4:35b-a3b-q4_K_M` — **doesn't fit, despite the "18 GB" in the blog post.**
+  "35B-A3B" counts only the MoE: the GGUF also holds a 20B n-gram embedding
+  table and a 2B MTP head, **56.4B parameters, 34.4 GiB of weights at Q4_K_M**
+  (requires Ollama ≥ 0.40.21). The 18 GB claim matches the MoE part alone,
+  with the n-gram table in system RAM. Measured here at ctx 32k:
+  - 61 % GPU, 23.8 GB of VRAM used alone, so it would evict task-tiny + embedder;
+  - generation is fine despite the split (78 tok/s, slightly faster than
+    qwen3.8): the table in RAM is a lookup, not matmuls, so the "only the part
+    in VRAM matters" reasoning holds for speed;
+  - but it thinks far more: 89.5k tokens vs 17.7k, **1154 s total vs 258 s (4.5×)**.
+    Seed 42 of `04-code` wrote 115 KB of thinking, filled the 32k context and
+    returned an empty answer (0/13);
+  - score 29 vs 32.
+  Fails rules 1 (100 % GPU), 2 (score) and 3 (wall time ≤ 1.5×). Published
+  benchmarks are much better than qwen3.8-27B (DeepSWE 61.8 vs 42.2, Terminal
+  Bench 4.1 21.2 vs 5.6, NL2Repo 51.7 vs 42.3), so **re-check it next review**:
+  a smaller official tag, or a lower thinking level via the API
+  (`"think": "low"` — the model accepts false/low/medium/high/xhigh/max; a
+  Modelfile can't set it, so Open WebUI would still get `high`).
+- `inkling-2-mini` (26B MoE, 5.4B active, IQ4_NL, fits) — 3/39 on code: two
+  seeds out of three hit the token cap while thinking (16k tokens, empty answer).
+- `flint-1.1` (39.8B MoE) — 22.5 GiB of weights, spills (check_fit).
+- `ripple-preview` (65B dense) — too large. `glm-5.4`, `hy4`, `inkling-2-small`,
+  `kimi-k3.1-pro`, `minimax-m3.1-flash`, `beam`, `ergo`, `muse-spark-open` — cloud-only.
+- `laguna-xs-2.1` — no new version since the 2026-09-23 rejection, not re-benched.
+
+### Cleanup
+
+| Removed | Freed |
+|---|---|
+| Models `qwen4:35b-a3b-q4_K_M`, `inkling-2-mini` | 55 GB |
+
+Kept until the next review, so this update can still be rolled back:
+
+| Kept | Size |
+|---|---|
+| Rollback images `*:rollback-20261205` (ollama 5.46, open-webui 4.56, anythingllm 3.28) | 13.3 GB |
+| Volumes `local-ai-stack_open-webui_data_backup-20261205` (1.15 GB), `local-ai-stack_anythingllm_storage_backup-20261205` (0.45 GB) | 1.6 GB |
+
+Qwen4 has to be re-pulled (36 GB) if the next review re-checks it. The
+previous review's rollback images and volume backup were already removed on
+2026-09-23.
+
+### Method changes during this review
+
+- **`bench.sh`: wait for the model in `/api/ps` after the load call.** On
+  0.40.21 the load-only `/api/generate` can return before the runner is
+  registered: the first baseline printed an empty size and GPU %, VRAM still at
+  964 MiB, and crashed in `jq --argjson`. It now polls `/api/ps` (up to 300 s)
+  and fails loudly if the model never appears.
+
+---
+
 ## 2026-09-23 — first review
 
 - **Ollama 0.18.2 → 0.34.3** (the `:latest` image had not been pulled for 188 days)

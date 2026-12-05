@@ -179,10 +179,21 @@ for model in "$@"; do
     load_start=$(date +%s)
     api /api/generate "$(jq -nc --arg m "${model}" --argjson o "${options}" \
         '{model: $m, prompt: "", keep_alive: "30m", options: $o}')" >/dev/null
+    # Since Ollama 0.40 the load-only call can return before the runner has
+    # registered in /api/ps (empty size, VRAM still idle): wait for it, so the
+    # split below is measured on the loaded model, not on nothing.
+    ps=""
+    for _ in $(seq 1 300); do
+        ps=$(curl -sS "${OLLAMA_HOST}/api/ps" | jq -c --arg m "${model}" \
+            '.models[] | select((.name == $m or .name == ($m + ":latest")) and .size > 0)')
+        [[ -n "${ps}" ]] && break
+        sleep 1
+    done
     load_s=$(($(date +%s) - load_start))
-
-    ps=$(curl -sS "${OLLAMA_HOST}/api/ps" | jq -c --arg m "${model}" \
-        '.models[] | select(.name == $m or .name == ($m + ":latest"))')
+    [[ -n "${ps}" ]] || {
+        echo "   ❌ ${model} never appeared in /api/ps — load failed?" >&2
+        return 1
+    }
     size_gb=$(jq -r '.size / 1073741824 * 10 | round / 10' <<<"${ps}")
     gpu_pct=$(jq -r 'if .size > 0 then (.size_vram * 100 / .size | floor) else 0 end' <<<"${ps}")
     vram_mib=$(docker exec ollama nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | tr -d ' ')
