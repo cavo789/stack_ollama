@@ -28,7 +28,7 @@ The model landscape moves fast; `/review_modelfiles` (`.claude/skills/review_mod
 - `check_updates.sh` — read-only: Ollama version vs latest release, every compose service image vs its registry digest, base models republished upstream. Exit 1 if anything is stale.
 - `update_stack.sh [--dry-run]` — pulls every service in `compose.yaml` that has a newer image (the list is read from `docker compose config`, so a new service is picked up automatically), after tagging rollback images and backing up small named volumes.
 - `check_fit.sh name:tag…` — would a registry model fit the GPU? Reads the manifest only, downloads nothing.
-- `bench.sh [--tier fast|quality] [--think on|off] [--ctx N] [--only GLOB] model…` — each model alone on the GPU, fixed seeds, the frozen prompts in `benchmarks/prompts/`; measures GPU %, tok/s, and saves answers to `benchmarks/runs/<date>_ollama-<version>/` (git-ignored).
+- `bench.sh [--tier fast|quality] [--think on|off|LEVEL] [--ctx N] [--only GLOB] model…` — each model alone on the GPU, fixed seeds, the frozen prompts in `benchmarks/prompts/`; measures GPU %, tok/s, and saves answers to `benchmarks/runs/<date>_ollama-<version>/` (git-ignored).
 - `grade.sh <run dir>…` — mechanical scoring (5 points per prompt) against `benchmarks/prompts/RUBRICS.md`.
 
 `benchmarks/history.md` is the loop's memory: every review appends its numbers, decisions and rejected candidates, plus a `Next review due:` date that the devcontainer's `welcome` turns into a reminder. **Never edit the existing prompts** in `benchmarks/prompts/` — it breaks comparison with past reviews; add a new numbered prompt instead.
@@ -63,7 +63,7 @@ Three custom models are built from Modelfiles (Dockerfile-like syntax: `FROM`, `
 | File → model | Base | Purpose |
 | --- | --- | --- |
 | `fast.Modelfile` → `code-fast` | `qwen3-coder:30b` | Default day-to-day model: commit messages, quick review, "how do I…". Non-thinking, low temperature (0.2) for stable output. |
-| `quality.Modelfile` → `code-quality` | `qwen3.8:27b-mtp-q4_K_M` (dense + multi-token prediction) | Architecture / non-obvious bugs / design trade-offs — only when the question needs real reasoning. Thinking model, `num_ctx` 32768. |
+| `quality.Modelfile` → `code-quality` | `muse-glimmer-1.5:30b-q4_K` (bundled draft model for speculative decoding; requires Ollama ≥ 0.40.25) | Architecture / non-obvious bugs / design trade-offs — only when the question needs real reasoning. Thinking model (default effort `xhigh`; API callers can send `"think"`: `false`/`low`/`medium`/`high`), `num_ctx` 32768. |
 | `task.Modelfile` → `task-tiny` | `qwen2.5-coder:3b` | Never picked manually — Open WebUI uses it for chat titles/tags (`TASK_MODEL` in `compose.yaml`). Small `num_ctx` (4096) on purpose — which also means it silently truncates anything longer (a 5k-token blog post loses its beginning, instruction included). Don't point other tools at it for long inputs. |
 
 **The `code-fast` tier must be a natively non-thinking model.** A Modelfile cannot turn thinking off (`PARAMETER think` doesn't exist — Ollama rejects it), so a thinking model in that slot would think in Open WebUI and AnythingLLM, which don't send `think: false` by default. Callers that control the API can send `"think": false` themselves (e.g. scripts): `code-quality` then answers in seconds.
@@ -72,9 +72,11 @@ Three custom models are built from Modelfiles (Dockerfile-like syntax: `FROM`, `
 
 ### VRAM budget — read before touching env vars or Modelfiles
 
-GPU has 24467 MiB; ~22.4 GiB usable by Ollama. `code-fast` (18 GB loaded) + `task-tiny` (2.3 GB) + `mxbai-embed-large` (0.6 GB) = 20.9 GB, which is why all three can be loaded together (`OLLAMA_MAX_LOADED_MODELS=3`). `code-quality` (17 GB loaded at 32k context) also fits alongside `task-tiny` and the embedder (measured 22.9 of 24.4 GiB, all 100% GPU); it can't share the GPU with `code-fast`, so switching between the two evicts one — expected, not a bug.
+GPU has 24467 MiB; ~22.4 GiB usable by Ollama. `code-fast` (18 GB loaded) + `task-tiny` (2.3 GB) + `mxbai-embed-large` (0.6 GB) = 20.9 GB, which is why all three can be loaded together (`OLLAMA_MAX_LOADED_MODELS=3`). `code-quality` (19.7k MiB used on the card when loaded alone at 32k context, desktop included) also fits alongside `task-tiny` and the embedder (measured 23030 of 24467 MiB, all 100% GPU: little room left, re-measure before raising `num_ctx`); it can't share the GPU with `code-fast`, so switching between the two evicts one — expected, not a bug.
 
 **Never add `PARAMETER num_gpu` to a Modelfile.** Forcing it makes Ollama report 100% GPU while the driver silently pages the excess to host RAM over PCIe under WSL2 — measured cost is 22.8 tok/s instead of ~49, and the runner wedges in `Stopping...` until the container is restarted. Let Ollama compute the fit itself.
+
+`ollama ps` and `/api/ps` under-report the size of some new architectures (2.6 GB for `code-quality`, which really uses about 19 GiB). Trust `nvidia-smi` / `vram_mib` in `summary.json`.
 
 Every tier now runs 100% on GPU. The previous `code-quality` (`qwen3.6:35b-a3b`) ran with 2 of 41 layers in system RAM on Ollama 0.18.2; that ended with the 0.34.3 update plus a republished, smaller build of the model — see `benchmarks/history.md` (2026-09-23) for the numbers. If a future candidate only fits partially, it has to beat a fully-resident one on measured speed *and* score to be worth it.
 

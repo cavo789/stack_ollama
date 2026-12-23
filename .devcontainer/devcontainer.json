@@ -36,8 +36,9 @@
   "runArgs": [
     "--add-host=host.docker.internal:host-gateway"
   ],
-  // Once per create: the only tool this project really needs beyond Docker.
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck jq curl && echo 'source ${containerWorkspaceFolder}/.devcontainer/scripts/interactive.sh' >> /home/vscode/.bashrc",
+  // Once per create: the tools the scripts need beyond Docker (python3: model
+  // review page parsing and the delegation benchmark).
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck jq curl python3 && echo 'source ${containerWorkspaceFolder}/.devcontainer/scripts/interactive.sh' >> /home/vscode/.bashrc",
   // A freshly created named volume is root:root. Reclaim it, then make sure the
   // history file exists before the shell starts appending to it.
   "postStartCommand": "sudo chown -R vscode:vscode /home/vscode/.bash_history && touch /home/vscode/.bash_history/.bash_history",

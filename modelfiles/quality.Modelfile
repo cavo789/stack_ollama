@@ -1,23 +1,27 @@
-FROM qwen3.8:27b-mtp-q4_K_M
+FROM muse-glimmer-1.5:30b-q4_K
 
 SYSTEM """You are an elite software engineer and strict code reviewer. You strictly follow SOLID and DRY principles. Provide direct and production-ready solutions.
 
 Report only issues that would matter in a real code review, ordered by severity. Skip theoretical concerns and boilerplate advice. No summary section, no restating of the code."""
 
-# Chosen in the 2026-09-23 review (benchmarks/history.md): ties the previous
-# qwen3.6:35b-a3b on our suite but 38/39 vs 28/39 on the hard code task, thinks
-# 3x less (253 s vs 312 s total), and at 17 GB it shares the GPU with task-tiny
-# and the embedder instead of evicting them. The -mtp tag adds multi-token
-# prediction: ~57 tok/s where a plain dense 27B tops out near 40 on this card.
+# Chosen in the 2026-12-23 review (benchmarks/history.md), replacing
+# qwen3.8:27b-mtp: 39/39 vs 31/39 on the hard code task and a higher total
+# score. It thinks longer by default (effort xhigh: 585 s vs 256 s for the whole
+# suite), accepted because answer quality matters more than speed in this tier.
+# Requires Ollama >= 0.40.25.
 
-# Sampling: no override. The registry defaults (temperature 1.0, top_k 20,
-# top_p 0.95, draft_num_predict 4 for MTP) are Qwen's recommended values for
-# this model and are inherited from FROM.
+# Thinking effort can't be set here (`PARAMETER think` is rejected). API callers
+# choose per request: "think": false or "low" (fast, 83 s for the suite and still
+# 39/39), "medium", "high", or nothing for the default xhigh.
 
-# 32k instead of 16k: measured +0.7 GB, still 100% GPU with task-tiny and
-# mxbai-embed-large loaded alongside (22.9 of 24.4 GiB used).
+# Sampling: no override. The registry defaults (temperature 1, top_k 64,
+# top_p 0.95) are inherited from FROM, as is the bundled draft model.
+
+# Measured at 32k with task-tiny and mxbai-embed-large loaded alongside: all
+# three 100% GPU, 23030 of 24467 MiB used. Little room left: re-measure before
+# raising it.
 PARAMETER num_ctx 32768
 
 # NOTE: no `num_gpu`. Ollama computes what fits on its own. Forcing num_gpu 999
-# overflows into host RAM via PCIe under WSL2: 22.8 tok/s instead of 49 on the
-# previous model, and the runner wedges in "Stopping..." until the container restarts.
+# overflows into host RAM via PCIe under WSL2: 22.8 tok/s instead of 49 on an
+# earlier model, and the runner wedges in "Stopping..." until the container restarts.

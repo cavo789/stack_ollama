@@ -17,30 +17,35 @@ Then open http://localhost:4000/.
 | Model | Base model (`FROM`) | What I use it for | Typical latency |
 | --- | --- | --- | --- |
 | code-fast | `qwen3-coder:30b` | Commit messages, quick code review, regex, renaming, "how do I…", anything where I already know what I want | 0.3 – 6 s |
-| code-quality | `qwen3.8:27b-mtp-q4_K_M` | Architecture decisions, non-obvious bugs, design trade-offs — when I need the model to actually reason | 5 – 70 s |
+| code-quality | `muse-glimmer-1.5:30b-q4_K` | Architecture decisions, non-obvious bugs, design trade-offs — when I need the model to actually reason | 10 s – 3 min |
 | task-tiny | `qwen2.5-coder:3b` | I never pick it myself: Open WebUI uses it to generate chat titles and tags. | instant |
 | mxbai-embed-large | `mxbai-embed-large` (pulled directly, no Modelfile) | I never pick it myself: used for RAG document embeddings. | — |
 
 The base models are the `FROM` lines in `modelfiles/`; this table is kept in sync by `/review_modelfiles`.
 
+**Last model review: 2026-12-23** · next due: 2027-02-03 (details in [`benchmarks/history.md`](benchmarks/history.md)).
+
 ### My rule of thumb: `code-fast` by default.
 
 I switch to `code-quality` only when the question genuinely needs thinking. `code-fast` answers most of my day-to-day
-questions before I finish reading them; code-quality reasons first, which costs 5 – 70 s depending on the question.
+questions before I finish reading them; code-quality reasons first, which costs 10 s – 3 min depending on the question.
 
-In my scripts that call the API, I skip the reasoning with `"think": false`: `code-quality` then answers in a few seconds
-and still scored 35/39 on the hardest code test (see `benchmarks/history.md`).
+In my scripts that call the API, I choose the reasoning effort per request. With `"think": false` (same result as `"low"`),
+`code-quality` answers in a few seconds and still scored 39/39 on the hardest code test. For a hard question, I leave
+`think` out: the model then uses its default, `xhigh`, which is slower but reasons in depth (see `benchmarks/history.md`).
 
 ## Measured performance
 
-All numbers measured on this machine (Ollama 0.40.21), warm, with `.claude/scripts/bench.sh`. Full tables and history: [`benchmarks/history.md`](benchmarks/history.md).
+All numbers measured on this machine (Ollama 0.40.25), warm, with `.claude/scripts/bench.sh`. Full tables and history: [`benchmarks/history.md`](benchmarks/history.md).
 
 | Task | Model | Result |
 | --- | --- | --- |
-| One-line commit message | `code-fast` | 0.3 s, ~146 tok/s |
+| One-line commit message | `code-fast` | 0.2 s, ~148 tok/s |
 | 12 French questions from a 5k-token blog post | `code-fast` | 4 s |
-| Code review of a PHP function (with reasoning) | `code-quality` | 16 s, ~72 tok/s |
-| Hard Bash function from spec (with reasoning) | `code-quality` | 33 – 69 s |
+| Code review of a PHP function (with reasoning) | `code-quality` | 38 s, ~76 tok/s |
+| Same review, `"think": false` | `code-quality` | 7 s |
+| Hard Bash function from spec (with reasoning) | `code-quality` | 82 – 181 s |
+| Same function, `"think": false` | `code-quality` | 13 – 17 s |
 
 Cold start adds 4 – 10 s while the weights are read from disk. With **OLLAMA_KEEP_ALIVE=-1**, models are never unloaded on idle, so this only happens once per container start.
 
@@ -57,9 +62,9 @@ The GPU has 24467 MiB; the desktop takes ~500 MiB, leaving Ollama 22.4 GiB.
 | mxbai-embed-large | 0.6 GB |
 | Total | **20.9 GB** |
 
-**OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. `code-quality` (17 GB at its 32k context) also coexists with task-tiny and the embedder, but not with code-fast — Ollama evicts code-fast when I select it. That is expected.
+**OLLAMA_MAX_LOADED_MODELS=3** lets those three coexist, so a RAG query never evicts the chat model. `code-quality` (about 19 GB of VRAM at its 32k context) also coexists with task-tiny and the embedder, but not with code-fast — Ollama evicts code-fast when I select it. That is expected.
 
-Every model runs 100% on the GPU (`ollama ps` → `PROCESSOR 100% GPU`). Before the 2026-09-23 review, code-quality ran 13%/87% CPU/GPU; see the history for how that went away.
+Every model runs 100% on the GPU (`ollama ps` → `PROCESSOR 100% GPU`). For `code-quality`, the `SIZE` column is wrong (2.6 GB): use `vram` for the real figure. Before the 2026-09-23 review, code-quality ran 13%/87% CPU/GPU; see the history for how that went away.
 
 ## Never add `num_gpu`
 
@@ -141,7 +146,7 @@ compose.yaml            # the stack
 start.sh                # up + rebuild models
 modelfiles/
   fast.Modelfile        # -> code-fast     (from qwen3-coder:30b)
-  quality.Modelfile     # -> code-quality  (from qwen3.8:27b-mtp-q4_K_M)
+  quality.Modelfile     # -> code-quality  (from muse-glimmer-1.5:30b-q4_K)
   task.Modelfile        # -> task-tiny     (from qwen2.5-coder:3b)
 .claude/scripts/         # model review: check_updates, check_fit, bench, grade
 benchmarks/              # frozen prompts + rubrics, history.md (review log)

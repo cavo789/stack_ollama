@@ -121,7 +121,8 @@ A candidate replaces a tier only if **all** hold:
 2. Score (after your design override) is higher, or equal with clearly better
    speed / VRAM / co-residency.
 3. Speed stays usable: `code-fast` ≥ ~60 tok/s; `code-quality` total wall time
-   not more than ~1.5× today's.
+   not more than ~1.5× today's **unless the answers are clearly better** — the
+   user prefers a better answer a bit later over a poor one quickly (2026-12-23).
 4. When our suite can't separate the top candidates (ceiling), use the
    published benchmarks as the tie-breaker and say so.
 
@@ -134,6 +135,8 @@ diff before committing. Never commit yourself.
   sampling, the `PARAMETER`s (or remove overrides and inherit the registry
   defaults — check with `ollama show <model> --parameters`). Comment why.
   Tier names never change. Never add `PARAMETER num_gpu`.
+- Rename the baseline run folder first (e.g. `code-quality-<old base>__ctx32768`):
+  the built tier has the same name and would overwrite it.
 - `./start.sh`, then bench the **built** tier at its real `--ctx`: its numbers
   should match the raw candidate's.
 - Update `CLAUDE.md` (tier table, VRAM budget), `README.md` (latency, measured
@@ -143,6 +146,9 @@ diff before committing. Never commit yourself.
   "Base model (`FROM`)" column of the "Which model I use" table and the
   `(from …)` comments in the "Files" section. Do this check at every review,
   even when no tier changed — the README must never name a stale base model.
+- Update the `Last model review: … · next due: …` line in `README.md` (under the
+  "Which model I use" table) at every review, with the same two dates as the new
+  `history.md` section.
 
 ## 9. Report (always, even when nothing changes)
 

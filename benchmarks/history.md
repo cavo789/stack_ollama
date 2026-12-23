@@ -20,6 +20,151 @@ How the numbers are produced (all on this machine: RTX PRO 4000 Blackwell
 
 ---
 
+## 2026-12-23 — Ollama 0.40.25, code-quality → muse-glimmer-1.5
+
+- **Ollama 0.40.21 → 0.40.25** · Open WebUI and AnythingLLM images updated · no base model republished
+- **code-quality: `qwen3.8:27b-mtp-q4_K_M` → `muse-glimmer-1.5:30b-q4_K`**, `num_ctx` still 32768
+- code-fast, task-tiny, mxbai-embed-large: unchanged
+- Candidates benchmarked: `muse-glimmer-1.5:30b-q4_K`, `inkling-2-mini:26b-a5b-iq4_NL`
+- **Next review due: 2027-02-03**
+
+### What changed and how
+
+1. **Updated the whole stack** (this review ran early, 18 days after the last one).
+   Rollback images `*:rollback-20261223` and volume backups `*_backup-20261223`
+   created; all three services healthy, no `Generating WEBUI_SECRET_KEY`.
+   The update itself changed nothing measurable (see Gains).
+2. **code-quality now runs Meta's Muse Glimmer 1.5** (registry page updated
+   2026-12-19; requires Ollama ≥ 0.40.25, so it needed today's update). It ships
+   with its own draft model for speculative decoding: ~76 tok/s.
+3. **Selection rule changed by the user:** quality counts more than speed unless
+   a model is clearly too slow. Rule 3 in `SKILL.md` was updated accordingly.
+4. **Usage:** mostly CLI functions (`ai-*`) and VS Code, rarely Open WebUI. API
+   callers can set `think` per request, so a slow default effort is less of a problem.
+
+### Gains
+
+`code-quality`, before vs after — both on 0.40.25, same prompts and seeds, ctx 32k:
+
+| | Before (qwen3.8:27b-mtp) | After, default effort (xhigh) | After, `"think": false` |
+|---|---|---|---|
+| Score with design overrides | 32/35 | **33/35** | **33/35** |
+| Hard code test, 3 seeds | 31/39 | **39/39** | **39/39** |
+| Total time, 01–07 | 256 s | 585 s (**2.3× slower**) | 83 s (3× faster) |
+| Tokens | 17 728 | 43 791 | 5 713 |
+| Generation speed | 73.3 tok/s | 76.3 tok/s | 79.7 tok/s |
+| VRAM used on the card, alone | 19 090 MiB | 19 686 MiB | 19 763 MiB |
+| With task-tiny + embedder | 22 548 MiB (0.40.21) | 22 913 – 23 030 MiB, all 100 % GPU | – |
+| Disk | 17 GB | 19 GB | – |
+
+Ollama update only: code-fast 145.8 → 147.8 tok/s, qwen3.8 72.5 → 73.3 tok/s,
+same token counts and scores.
+
+### Full results (grade.sh)
+
+| Model | Ollama | Size GB | GPU % | gen tok/s | prefill tok/s | tokens | wall s | commit | bug | design~ | code | review | longctx | questions-fr | **total** |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| code-fast | 0.40.25 | 18 | 100→100 | 147.8 | 4337 | 3760 | 29 | 4 | 4 | 5 | 2 (23/39) | 4 | 5 | 5 | **29**/35 |
+| code-quality before (qwen3.8, ctx 32k) | 0.40.25 | 15.8 | 100→100 | 73.3 | 1150 | 17728 | 256 | 5 | 5 | 2 | 3 (31/39) | 5 | 5 | 5 | **30**/35 |
+| **code-quality (muse-glimmer, built, ctx 32k)** | 0.40.25 | 2.6 | 100→100 | 75.3 | 1309 | 43791 | 593 | 4 | 4 | 5 | 5 (39/39) | 5 | 5 | 5 | **33**/35 |
+| inkling-2-mini_26b-a5b-iq4_NL, quality, ctx 32k | 0.40.25 | 1.6 | 100→100 | 91.1 | 1878 | 42970 | 481 | 5 | 5 | 4 | 5 (39/39) | 4 | 5 | 5 | **33**/35 |
+| muse-glimmer-1.5_30b-q4_K, quality, ctx 32k | 0.40.25 | 2.6 | 100→100 | 76.3 | 1337 | 43791 | 585 | 4 | 4 | 5 | 5 (39/39) | 5 | 5 | 5 | **33**/35 |
+| muse-glimmer-1.5_30b-q4_K, quality, think-low (ctx 32k) | 0.40.25 | 2.6 | 100→100 | 78.8 | 1325 | 5713 | 83 | 5 | 4 | 5 | 5 (39/39) | 4 | 5 | 5 | **33**/35 |
+| muse-glimmer-1.5_30b-q4_K, quality, think-medium (ctx 32k) | 0.40.25 | 2.6 | 100→100 | 78.8 | 1328 | 11823 | 161 | 4 | 5 | 5 | 3 (29/39) | 5 | 5 | 5 | **32**/35 |
+| muse-glimmer-1.5_30b-q4_K, quality, think-off (ctx 32k) | 0.40.25 | 2.6 | 100→100 | 79.7 | 1275 | 5713 | 83 | 5 | 4 | 5 | 5 (39/39) | 4 | 5 | 5 | **33**/35 |
+
+`Size GB` is wrong for muse-glimmer and inkling (Ollama under-reports them):
+use the VRAM figures above; inkling used 20 429 MiB alone.
+
+**Design overrides** (Claude's reading of `03-design`): qwen3.8 **4** (concrete,
+but 278 words for a 250 limit) · code-fast **2** (same answer, word for word, as on
+2026-12-05: override carried over) · muse-glimmer **5**
+(complete, 141 words) · inkling **4** (complete, 288 words).
+With overrides: **muse-glimmer 33**, inkling 33, qwen3.8 32, code-fast 26.
+
+**How solid is this?** The totals are within noise (1 point). The case rests on
+`04-code` (39/39 at both default effort and `think: false`, vs 38 then 31 for
+qwen3.8: this review and the previous one produced the same answers, so they
+count as one measurement) and on published benchmarks. It isn't infallible: at `medium`, seed 43
+wrote `$c1[i]` instead of `${c1[i]}` and scored 3/13 (a real bug, not a grader
+misfire). In `02-bug` it also wrongly says `lastpipe` is interactive-only.
+
+The built tier gives word-for-word the same answers as the raw model (593 s vs 585 s):
+the Modelfile changes nothing but SYSTEM and context.
+
+### Decisions
+
+- **code-quality → muse-glimmer-1.5:30b-q4_K.** Best code score, 100 % GPU,
+  coexists with task-tiny + embedder. Tie-breaker over inkling, which scored the
+  same: published benchmarks (DeepSWE 74.1 on its model card, vs 42.2 noted for
+  qwen3.8 last review) and 743 MiB less VRAM. Accepted cost: 2.3× the total time
+  at default effort, up to 3 min on the hardest prompt.
+- **code-fast: kept (qwen3-coder:30b).** Every new coder in the registry thinks
+  by default. Worth considering later: muse-glimmer with `"think": false` beats it
+  on code (39/39 vs 23/39) but takes 83 s instead of 29 s for the suite, and any
+  caller that forgets `think: false` would get a slow xhigh answer.
+- **task-tiny, mxbai-embed-large: kept.** Not benchmarked. `lfm3:1.7b` (1.0–1.7 GiB)
+  is a possible task-tiny candidate for next time.
+
+### Rejected candidates
+
+- `inkling-2-mini:26b-a5b-iq4_NL` — registry page updated 2026-12-15. Went from
+  3/39 to **39/39** on code since the last review, so its earlier rejection no
+  longer holds on quality. Strong runner-up: 33/35, 481 s, 91 tok/s. Not chosen
+  because it uses 20.4k MiB alone, which would leave almost nothing once
+  task-tiny + embedder are loaded (co-residency not measured).
+- `qwen4:35b-a3b-q4_K_M` — still 34.4 GiB of weights, no smaller tag. Not re-pulled.
+- `flint-1.1` (22.5 GiB), `mistral-5-nano` (49.4 GiB) — spill to RAM (check_fit).
+- `mimo-v2.6:9b`, `bonsai-2:27b-q2_0` — fit, not benchmarked: a 9B and a 2-bit
+  quant, unlikely to beat the 30B class.
+- `glm-5.4`, `ergo`, `hy4`, `inkling-2-small`, `kimi-k3.1-pro`, `minimax-m3.1-flash`,
+  `beam`, `muse-spark-open` — cloud-only. `ripple-preview` (65B dense) — too large.
+
+### Use-case notes
+
+Thinking effort for `code-quality`, per API request:
+
+| `think` | Suite total | Code | Score | Use |
+|---|---|---|---|---|
+| `false` | 83 s | 39/39 | 33/35 | everyday `ai-*` calls |
+| `"low"` | 83 s | 39/39 | 33/35 | same answers as `false`, word for word |
+| `"medium"` | 161 s | 29/39 | 32/35 | no measured benefit |
+| omitted (`xhigh`) | 585 s | 39/39 | 33/35 | architecture, hard bugs |
+
+On muse-glimmer, `false` doesn't switch reasoning off: it behaves like `"low"` and
+still returns a few hundred characters of thinking. `code-fast` ignores `think`.
+
+The `ai-*` zsh functions (`~/.zsh/fns/_ollama.zsh`) sent no `think`, so they would
+have run at `xhigh`. They now default to `false`, with `OLLAMA_THINK` to raise it,
+and fall back to `code-fast` instead of the raw `qwen3-coder:30b`.
+
+`"high"` was not measured. A Modelfile still can't set it: `PARAMETER think` and
+`PARAMETER reasoning_effort` are both rejected on 0.40.25. Open WebUI accepts a
+per-model `think` parameter.
+
+### Cleanup (done, approved by the user)
+
+Checked first: nothing references them, and everything in the old volume backups
+still exists in the live Open WebUI and AnythingLLM data.
+
+| Removed | Freed |
+|---|---|
+| Models `qwen3.8:27b-mtp-q4_K_M` (17 GB), `inkling-2-mini:26b-a5b-iq4_NL` (19 GB) | 36 GB |
+| Images `*:rollback-20261205` (ollama, open-webui, anythingllm) | 13.3 GB |
+| Volumes `local-ai-stack_open-webui_data_backup-20261205`, `local-ai-stack_anythingllm_storage_backup-20261205` | 1.6 GB |
+
+Kept until the next review: images `*:rollback-20261223` and volumes
+`*_backup-20261223`. Going back to qwen3.8 means re-pulling it (17 GB).
+
+### Method changes during this review
+
+- `bench.sh --think` also accepts a level (`low|medium|high|xhigh|max`).
+- When a tier changes the same day, its baseline folder must be renamed before
+  benching the built tier, which has the same name (added to `SKILL.md`).
+- `python3` added to the devcontainer. `README.md` now shows the last review date.
+
+---
+
 ## 2026-12-05 — Ollama 0.40.21, tiers unchanged, Qwen4-35B-A3B rejected
 
 - **Ollama 0.34.3 → 0.40.21** · Open WebUI and AnythingLLM images updated · no base model republished

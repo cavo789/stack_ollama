@@ -10,13 +10,14 @@
 # why the hardest prompt is scored over three seeds.
 #
 # Usage:
-#   .claude/scripts/bench.sh [--tier fast|quality] [--think on|off] [--ctx N] [--only GLOB] MODEL...
+#   .claude/scripts/bench.sh [--tier fast|quality] [--think on|off|LEVEL] [--ctx N] [--only GLOB] MODEL...
 #
 #   --tier   Send that tier's SYSTEM prompt (read from modelfiles/<tier>.Modelfile).
 #            Use it for raw registry candidates so they're judged under the same
 #            instructions as the tier they'd replace. Omit it for the built tiers
 #            (code-fast, code-quality): they already carry their own SYSTEM.
-#   --think  Force thinking on/off. Omitted = the model's default. Only pass it
+#   --think  Force thinking on/off, or a level (low|medium|high|xhigh|max) for
+#            models that have them. Omitted = the model's default. Only pass it
 #            to models that support thinking, Ollama rejects it otherwise.
 #   --ctx    num_ctx to load with (default 16384, same as the tier Modelfiles).
 #   --only   Run only the prompts whose id matches this glob (e.g. "07-*"), and
@@ -45,7 +46,7 @@ while [[ $# -gt 0 ]]; do
         --think) think="$2"; shift 2 ;;
         --ctx) ctx="$2"; shift 2 ;;
         --only) only="$2"; shift 2 ;;
-        -h | --help) sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) printf "❌ Unknown option: %s\n" "$1" >&2; exit 2 ;;
         *) break ;;
     esac
@@ -104,6 +105,7 @@ think_json() {
     case "${think}" in
         on) echo '{"think": true}' ;;
         off) echo '{"think": false}' ;;
+        low | medium | high | xhigh | max) printf '{"think": "%s"}\n' "${think}" ;;
         *) echo '{}' ;;
     esac
 }
