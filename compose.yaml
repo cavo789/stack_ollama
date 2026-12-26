@@ -9,6 +9,7 @@ services:
     restart: unless-stopped
     networks:
       - ai_network
+      - avonture
     ports:
       - "11434:11434"
     volumes:
@@ -60,17 +61,24 @@ services:
       - OLLAMA_FLASH_ATTENTION=1
       - OLLAMA_KV_CACHE_TYPE=q8_0
 
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.ollama.rule=Host(`ollama.localhost`)
+      - traefik.http.routers.ollama.entrypoints=websecure
+      - traefik.http.routers.ollama.tls=true
+      - traefik.http.services.ollama.loadbalancer.server.port=11434
+
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     container_name: open-webui
     restart: unless-stopped
     networks:
       - ai_network
+      - avonture
     ports:
       - "4000:8080"
     volumes:
       - open-webui_data:/app/backend/data
-
     # Same hardening and log cap as the ollama service.
     security_opt:
       - no-new-privileges:true
@@ -101,6 +109,12 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.openwebui.rule=Host(`webui.localhost`)
+      - traefik.http.routers.openwebui.entrypoints=websecure
+      - traefik.http.routers.openwebui.tls=true
+      - traefik.http.services.openwebui.loadbalancer.server.port=8080
 
   anythingllm:
     image: mintplexlabs/anythingllm
@@ -108,6 +122,7 @@ services:
     restart: unless-stopped
     networks:
       - ai_network
+      - avonture
     ports:
       # Host port moved off 3001 - that's Docusaurus's default static-build port.
       - "3200:3001"
@@ -163,6 +178,12 @@ services:
     depends_on:
       ollama:
         condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.anythingllm.rule=Host(`anythingllm.localhost`)
+      - traefik.http.routers.anythingllm.entrypoints=websecure
+      - traefik.http.routers.anythingllm.tls=true
+      - traefik.http.services.anythingllm.loadbalancer.server.port=3001
 
 volumes:
   anythingllm_storage:
@@ -173,3 +194,6 @@ networks:
   # Isolate the AI stack from the host network for better security
   ai_network:
     driver: bridge
+  # Shared with Traefik (~/tools/traefik), created outside this project
+  avonture:
+    external: true
