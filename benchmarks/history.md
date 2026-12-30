@@ -20,6 +20,96 @@ How the numbers are produced (all on this machine: RTX PRO 4000 Blackwell
 
 ---
 
+## 2026-12-30 — Ollama 0.40.26, tiers unchanged
+
+- **Ollama 0.40.25 → 0.40.26** · AnythingLLM image updated · Open WebUI already current · no base model republished
+- Tier changes: **none** — code-fast, code-quality, task-tiny, mxbai-embed-large all kept
+- Candidates benchmarked: **none** (one shortlisted, abandoned by the user, see Rejected)
+- **Next review due: 2027-02-10**
+
+### What changed and how
+
+1. **Updated the stack**, one week after the last review. Rollback images
+   `ollama/ollama:rollback-20261230` and `mintplexlabs/anythingllm:rollback-20261230`,
+   volume backup `local-ai-stack_anythingllm_storage_backup-20261230`. All three
+   services healthy, no `Generating WEBUI_SECRET_KEY`.
+2. **0.40.26 announces more reliable tool calling with Muse Glimmer** (release notes),
+   i.e. for `code-quality`. Not tested here: the suite has no tool-calling prompt.
+3. **code-quality is also used for EN→FR translation** (stated by the user): a
+   candidate for this tier must handle French well, not only code.
+
+### Gains (Ollama update only — same models, prompts and seeds)
+
+| | 0.40.25 | 0.40.26 |
+|---|---|---|
+| code-fast generation | 147.8 tok/s | 158 tok/s (+7 %) |
+| code-quality generation (ctx 32k) | 75.3 tok/s | 76.5 tok/s |
+| code-quality total wall | 593 s | 550 s (fewer tokens: 41.2k vs 43.8k) |
+| code-quality VRAM, alone | 19 686 MiB | 19 888 MiB |
+| code-quality + task-tiny + embedder | 22 913 – 23 030 MiB | 23 069 MiB, all 100 % GPU |
+
+No regression. A model download ran during part of the code-quality baseline, so
+its speed may be slightly underestimated.
+
+### Full results (grade.sh)
+
+| Model | Ollama | Size GB | GPU % | gen tok/s | prefill tok/s | tokens | wall s | commit | bug | design~ | code | review | longctx | questions-fr | **total** |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| code-fast | 0.40.26 | 18 | 100→100 | 158 | 4392 | 3760 | 27 | 4 | 4 | 5 | 2 (23/39) | 4 | 5 | 5 | **29**/35 |
+| code-quality (ctx 32k) | 0.40.26 | 2.6 | 100→100 | 76.5 | 1384 | 41245 | 550 | 4 | 5 | 5 | 5 (39/39) | 5 | 5 | 5 | **34**/35 |
+
+**Design overrides:** code-fast **2** (same answer, word for word, as on 2026-12-23) ·
+code-quality **5** (agrees with the keyword score). With overrides: **code-quality 34**,
+code-fast 26. The extra point for code-quality vs last week is within noise.
+
+**Translation check** (EN→FR, `"think": false`, temperature 0, ctx 32k, one run): the
+full blog post in 63 s and a short idiomatic text in 7 s, with every heading, URL,
+inline code, code block and admonition kept. The French reads well, with a few
+calques ("rapide et sale", "ne reviendra pas vous mordre"). Watch out:
+in-page anchors (`#the-result`) are kept as is while the headings are translated,
+so they no longer match and must be fixed by hand.
+
+### Decisions
+
+- **code-quality, code-fast: kept.** Nothing new to compare them with; no new
+  non-thinking coder for code-fast.
+- **task-tiny, mxbai-embed-large: kept.** Not benchmarked.
+
+### Rejected candidates
+
+- `batiai/nemotron-cascade-3:iq4` (community build of NVIDIA Nemotron-Labs-Cascade-3
+  30B-A3B; 16.7 GiB, fits per `check_fit.sh`; NVIDIA reports SWE-bench Verified 75.7) —
+  **never benchmarked**. Download stopped by the user because French isn't a
+  documented language: the build lists only Korean and English, and a search of
+  NVIDIA's card found no mention of French. Reconsider if a build with documented
+  French support appears.
+- `brnpistone/muse-glimmer-1.5-30b-agentcoder-q4-k-m` — despite its name, fine-tuned on
+  ~400 evidence-QA conversations, not on code; 19.4 GiB vs 16.2 for the base.
+- `qwen4:35b-a3b` — still 34.4 GiB. `mistral-5-nano` (95B), `mistral-5-flash` (422B) — too large.
+- `medgemma2`, `molmoweb2`, `molmo3`, `clef-2`, `d3.1-nano`, `nemotron-3.5-decision` —
+  medical, vision or decision models, no coding benchmark.
+- `inkling-2-small` — cloud-only. Other community uploads in the coder search
+  (`godcoder-*`, `SG16-Brain`…) — no published benchmark.
+
+Only the first page of each registry listing was read.
+
+### Cleanup
+
+Partial download of `nemotron-cascade-3` removed (asked by the user). Also removed, approved
+by the user: images `*:rollback-20261223` (ollama, open-webui, anythingllm) and volumes
+`local-ai-stack_open-webui_data_backup-20261223` (1.1 GB) and
+`local-ai-stack_anythingllm_storage_backup-20261223` (0.5 GB).
+
+Kept until the next review: the `20261230` rollback images and volume backup listed above.
+Open WebUI has none, since its image didn't change in this review.
+
+### Method changes during this review
+
+- `check_fit.sh` accepts community models (`user/name:tag`); it used to look for
+  everything under `library/` and answered "not on the registry".
+
+---
+
 ## 2026-12-23 — Ollama 0.40.25, code-quality → muse-glimmer-1.5
 
 - **Ollama 0.40.21 → 0.40.25** · Open WebUI and AnythingLLM images updated · no base model republished
@@ -162,6 +252,48 @@ Kept until the next review: images `*:rollback-20261223` and volumes
 - When a tier changes the same day, its baseline folder must be renamed before
   benching the built tier, which has the same name (added to `SKILL.md`).
 - `python3` added to the devcontainer. `README.md` now shows the last review date.
+
+### Addendum 2026-12-30: translation (FR ↔ EN)
+
+Not a full review: no tier changed, the next review date stays the same. Question:
+is a dedicated translation model better than `code-quality` for blog posts?
+**No: use `code-quality` with `"think": false`.**
+
+One run per text on Ollama 0.40.25, temperature 0, seed 42, `num_ctx` 24576, output cap
+14 000 tokens. Three Markdown texts: the full blog post from prompt `07` (EN→FR), and two
+short texts full of idioms and DevOps jargon (EN→FR, FR→EN).
+
+| Model | Post, wall s | gen tok/s | Headings kept | Inline code kept | URLs kept | Short texts, wall s | VRAM used |
+|---|---|---|---|---|---|---|---|
+| **code-quality, `think: false`** | **60** | 91.7 | **16/16** | **32/32** | **11/11** | 19 + 6 | 20 476 MiB |
+| code-quality, default effort (xhigh) | 155 | 89.6 | cut off | 29/32 | 11/11 | 46 + 30 | 20 476 MiB |
+| translategemma:12b | 93 | 59.2 | 13/16 | 19/32 | 9/11 | 14 + 6 | 10 536 MiB |
+
+- **translategemma:12b silently dropped a whole section** of the post ("More Demos":
+  3 headings, 2 images, the host/container port note) and still ended normally
+  (`done_reason: stop`). It also translated `:::caution` to `:::attention` (breaks the
+  Docusaurus admonition) and a frontmatter tag. Mistranslations: "usines à gaz" →
+  "resource hogs", "recette" → "build process".
+- **code-quality at default effort hit the 14 000-token cap** and returned a truncated post
+  (`done_reason: length`): the thinking uses up the budget. Always send `"think": false`.
+- code-quality left code comments in the source language: the prompt asked for unchanged
+  code blocks.
+
+**Limits of this test:** small sample, wording judged by Claude's reading, not by
+`grade.sh`. translategemma got its official prompt, code-quality a more detailed one
+(keep Markdown, slug, tags, code), which favours it. The two short texts and the raw
+answers were not kept in the repo.
+
+**Not tested** (downloads stopped by the user: about 1 h per 18 GB model on this connection):
+
+- `Hy-MT3-30B-A3B` (Tencent, Apache 2.0, Q4_K_M 18.2 GiB): should fit alone, not verified.
+  Tencent's own TransRubric average: 88.5, vs 75.9 for Gemma 4 31B. Not found in the Ollama
+  registry; official GGUF at `hf.co/tencent/Hy-MT3-30B-A3B-GGUF`.
+- `Hy-MT3-7B` (Q4_K_M 4.8 GiB): 86.1 on the same scale. The cheapest one to try next.
+- `gemma4:31b-it-qat` (19.1 GiB) and `translategemma:27b` (17.7 GiB): fit according to
+  `check_fit.sh`.
+
+Cleanup: `translategemma:12b` (8.1 GB) and the partial downloads (8 GB) removed.
 
 ---
 

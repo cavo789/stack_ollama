@@ -15,7 +15,7 @@
 
 set -euo pipefail
 
-REGISTRY="https://registry.ollama.ai/v2/library"
+REGISTRY="https://registry.ollama.ai/v2"
 OVERHEAD_GIB=1.5
 budget=22.4
 
@@ -35,6 +35,8 @@ for ref in "$@"; do
     name="${ref%%:*}"
     tag="${ref#*:}"
     [[ "${tag}" == "${ref}" ]] && tag="latest"
+    # Official models live under library/; community ones are already user/name.
+    [[ "${name}" == */* ]] || name="library/${name}"
 
     if ! manifest=$(curl -sS --fail -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
         "${REGISTRY}/${name}/manifests/${tag}" 2>/dev/null); then

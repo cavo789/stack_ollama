@@ -23,7 +23,7 @@ Then open http://localhost:4000/.
 
 The base models are the `FROM` lines in `modelfiles/`; this table is kept in sync by `/review_modelfiles`.
 
-**Last model review: 2026-12-23** · next due: 2027-02-03 (details in [`benchmarks/history.md`](benchmarks/history.md)).
+**Last model review: 2026-12-30** · next due: 2027-02-10 (details in [`benchmarks/history.md`](benchmarks/history.md)).
 
 ### My rule of thumb: `code-fast` by default.
 
