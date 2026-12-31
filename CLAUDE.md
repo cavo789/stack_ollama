@@ -29,9 +29,18 @@ The model landscape moves fast; `/review_modelfiles` (`.claude/skills/review_mod
 - `update_stack.sh [--dry-run]` — pulls every service in `compose.yaml` that has a newer image (the list is read from `docker compose config`, so a new service is picked up automatically), after tagging rollback images and backing up small named volumes.
 - `check_fit.sh name:tag…` — would a registry model fit the GPU? Reads the manifest only, downloads nothing.
 - `bench.sh [--tier fast|quality] [--think on|off|LEVEL] [--ctx N] [--only GLOB] model…` — each model alone on the GPU, fixed seeds, the frozen prompts in `benchmarks/prompts/`; measures GPU %, tok/s, and saves answers to `benchmarks/runs/<date>_ollama-<version>/` (git-ignored).
+- `bench_openai.py LABEL URL MODEL EFFORT TOP_K` — the same prompts on any OpenAI-compatible server, to compare another engine with Ollama.
 - `grade.sh <run dir>…` — mechanical scoring (5 points per prompt) against `benchmarks/prompts/RUBRICS.md`.
 
 `benchmarks/history.md` is the loop's memory: every review appends its numbers, decisions and rejected candidates, plus a `Next review due:` date that the devcontainer's `welcome` turns into a reminder. **Never edit the existing prompts** in `benchmarks/prompts/` — it breaks comparison with past reviews; add a new numbered prompt instead.
+
+### Other engines (Strata, Basalt)
+
+Tested on 2026-12-31, decision: stay on Ollama. Numbers, reasons, pitfalls and the exact steps to redo it are in `benchmarks/engines.md`: read it before testing another engine.
+
+### Nightly blog preparation (`nightly/`)
+
+`nightly/blog_prep.py BLOG_DIR` has `code-quality` read the unpublished drafts of the blog (another repo) and write one note per draft in its `.prep/`, for Claude Code to verify. It never edits an article. Usage, scheduling and what the first test showed: `nightly/README.md`.
 
 ### Inside the devcontainer
 
