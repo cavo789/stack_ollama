@@ -49,6 +49,7 @@ Known constraint: Ollama is out of reach from the work PC when its VPN is on. No
 |---|---|---|---|
 | Nightly notes on blog drafts | 2027-01-01 | See below | No |
 | Strata or Basalt instead of Ollama | 2026-12-31 | Basalt is 1.6x faster, but speed isn't the limit. Details in `engines.md` | A local coding agent is used for hours a day |
+| Basalt for coding in VS Code | 2027-01-01 | Reasoned, not tested. Agent work: Claude Code already does it. Inline completion: needs a small fill-in-the-middle model, none in Basalt's list; `task-tiny` on Ollama can do it. Chat: 1.6x faster on `code-quality` only, and `code-fast` isn't supported | Claude Code can't be used (offline, quota, code that must stay here) and a local agent has to replace it |
 | OpenCode LoRA for Qwen4 | 2026-12-31 | 20 to 37 % fewer tokens, but made for OpenCode, which isn't used | OpenCode is adopted |
 | Delegating code writing to Ollama | 2026-11-04 | New module $0.32 → $0.53, tests $0.55 → $0.66, hard bug $0.38 → $0.67 (one run each): Claude rereads it all. Small fix: no difference | A much stronger local coder exists |
 | Log summaries, edge-case ideas, unit tests | 2026-11 | Wrong count stated with confidence; 0 useful idea out of 24; 60 invented failures out of 100 tests | No for logs: `grep` is exact |
