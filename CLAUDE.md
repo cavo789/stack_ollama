@@ -38,9 +38,9 @@ The model landscape moves fast; `/review_modelfiles` (`.claude/skills/review_mod
 
 Tested on 2026-12-31, decision: stay on Ollama. Numbers, reasons, pitfalls and the exact steps to redo it are in `benchmarks/engines.md`: read it before testing another engine.
 
-### Nightly blog preparation (`nightly/`)
+### Ideas for using the GPU (`benchmarks/experiments.md`)
 
-`nightly/blog_prep.py BLOG_DIR` has `code-quality` read the unpublished drafts of the blog (another repo) and write one note per draft in its `.prep/`, for Claude Code to verify. It never edits an article. Usage, scheduling and what the first test showed: `nightly/README.md`.
+Register of what was tried, kept or set aside with the local models. **Before proposing or building any new use of Ollama, read it and answer its five questions**; afterwards add the result, including failures. The user wants simple things with proven value, never machinery to keep the GPU busy: "nothing worth doing here" is a valid answer.
 
 ### Inside the devcontainer
 
